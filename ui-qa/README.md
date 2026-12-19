@@ -1,5 +1,7 @@
 # UI and UX comparison
 
+Run `node ui-qa/public-site-check.mjs` from the repository root with the Playwright dependencies and Chromium installed. It loads the [public website](docs/public-site.md) from `docs/` at the GitHub Pages path, using only local files. It checks links, images, page metadata, keyboard navigation, normal and enlarged text, and phone through desktop layouts. It needs no account or running server.
+
 This folder uses three open-source tools for different checks:
 
 - **Playwright** captures the supplied HTML mockup at Android's 360 × 800 dp viewport, rendered at 2×.

@@ -52,6 +52,24 @@ jobs:
             **/build/test-results/**
           if-no-files-found: ignore
 
+  browser-offline:
+    name: Offline browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui-qa/package.json
+      - name: Install UI QA deps
+        run: npm ci --prefix ui-qa
+      - name: Install Chromium
+        run: npx --prefix ui-qa playwright install --with-deps chromium
+      - name: Public website checks
+        run: node ui-qa/public-site-check.mjs
+
   ios-tests:
     name: iOS simulator tests
     runs-on: macos-15

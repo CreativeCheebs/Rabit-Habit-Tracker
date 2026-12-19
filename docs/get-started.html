@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Get started on Android or the web | Rabit</title>
+  <meta name="description" content="Find the Android APK, make your first offline check-in or open the web app on a Rabit server you host.">
+  <link rel="canonical" href="https://creativecheebs.github.io/Rabit-Habit-Tracker/get-started.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Get started on Android or the web | Rabit">
+  <meta property="og:description" content="Find the Android APK, make your first offline check-in or open the web app on a Rabit server you host.">
+  <meta property="og:url" content="https://creativecheebs.github.io/Rabit-Habit-Tracker/get-started.html">
+  <meta property="og:image" content="https://creativecheebs.github.io/Rabit-Habit-Tracker/landing/img/desktop.webp">
+  <meta property="og:image:alt" content="Rabit in the browser with the habit list beside the week and progress charts.">
+  <link rel="icon" href="landing/img/favicon.png">
+  <link rel="preload" href="landing/fonts/PlusJakartaSans-Variable.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="landing/styles.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://creativecheebs.github.io/Rabit-Habit-Tracker/"},{"@type":"ListItem","position":2,"name":"Get started","item":"https://creativecheebs.github.io/Rabit-Habit-Tracker/get-started.html"}]},{"@type":"TechArticle","headline":"Get started with Rabit","description":"Find the Android APK, make your first offline check-in or open the web app on a Rabit server you host.","url":"https://creativecheebs.github.io/Rabit-Habit-Tracker/get-started.html","inLanguage":"en"}]}</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav">
+    <div class="wrap nav-in">
+      <a class="brand" href="index.html"><img src="landing/img/logo.png" width="42" height="42" alt="">Rabit</a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="features/index.html">Features</a>
+        <a href="index.html#how">How it works</a>
+        <a href="features/offline-sync.html">Offline &amp; sync</a>
+      </nav>
+      <a class="source" href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker">GitHub <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+      <a class="button" href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases">Releases <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <nav class="wrap crumb" aria-label="Breadcrumb">
+      <a href="index.html">Home</a>
+      <span aria-current="page">Get started</span>
+    </nav>
+
+    <div class="wrap guide">
+      <div class="intro">
+        <h1>Get started with Rabit</h1>
+        <p class="lead">All you need for offline tracking is an Android phone. For browser access, you’ll need a Rabit server.</p>
+        <nav class="actions" aria-label="Choose your setup">
+          <a class="button" href="#android"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg> Android</a>
+          <a class="button light" href="#web"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg> Web browser</a>
+        </nav>
+      </div>
+      <section id="android" class="guide-part">
+        <div><p class="eyebrow">Android</p><h2>Track on your phone</h2></div>
+        <div>
+          <ol>
+            <li><strong>Find the APK.</strong> Open the project’s GitHub releases and expand Assets under the release you want. Choose the file ending in <code>.apk</code>.</li>
+            <li><strong>Install Rabit.</strong> Open the downloaded file and follow the Android installation prompts.</li>
+            <li><strong>Start offline.</strong> Choose <strong>Use offline</strong> when you open Rabit. Pick a habit from the starter run and record your first check-in. Look for the change in the habit list.</li>
+          </ol>
+          <a class="button" href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases">Android releases on GitHub <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+          <p class="note">The screenshots on this site preview a newer build. Check the release notes for the features in your version.</p>
+        </div>
+      </section>
+      <section id="web" class="guide-part">
+        <div><p class="eyebrow">Web browser</p><h2>Connect to a server</h2></div>
+        <div>
+          <ol>
+            <li><strong>Find your server address.</strong> Ask the person who runs your Rabit server for its URL. If you’re hosting it yourself, follow the Docker guide below.</li>
+            <li><strong>Open that address in your browser.</strong> Sign in, or create an account if registration is available. If your account is empty, select <strong>Build a run</strong> to add your first habit.</li>
+            <li><strong>Connect your phone if you want to sync.</strong> In Rabit’s settings, use the same server address and account. Check that the same run appears on both devices.</li>
+          </ol>
+          <a class="button" href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/blob/main/docs/docker.md">Docker setup guide <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+          <details>
+            <summary>Can’t reach the web app?</summary>
+            <p>Check the server address and port. If it’s a private server, connect to its network. If the sign-in screen opens but you can’t register, ask the server owner for an account.</p>
+          </details>
+        </div>
+      </section>
+      <nav class="next" aria-label="Next steps">
+        <a class="text-link" href="features/offline-sync.html">Compare offline and sync <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        <a class="text-link" href="features/runs.html">Plan your first run <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      </nav>
+    </div>
+  </main>
+  <footer class="footer">
+    <div class="wrap footer-in">
+      <div><a class="brand" href="index.html"><img src="landing/img/logo.png" width="42" height="42" alt="">Rabit</a><p>Open-source habit tracking for Android and the web.</p></div>
+      <nav aria-label="Explore">
+        <strong>Explore</strong>
+        <a href="features/index.html">All features</a>
+        <a href="features/runs.html">Habit runs</a>
+        <a href="features/check-ins.html">Check-ins</a>
+        <a href="features/progress.html">Progress</a>
+      </nav>
+      <nav aria-label="Setup">
+        <strong>Get started</strong>
+        <a href="get-started.html#android">Android</a>
+        <a href="get-started.html#web">Web setup</a>
+        <a href="features/offline-sync.html">Offline &amp; sync</a>
+      </nav>
+      <nav aria-label="Project">
+        <strong>Open source</strong>
+        <a href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker">GitHub</a>
+        <a href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases">Releases</a>
+        <a href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/blob/main/LICENSE">MIT license</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

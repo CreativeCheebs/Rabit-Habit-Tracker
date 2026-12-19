@@ -10,6 +10,8 @@ All notable changes are documented here. Follow Keep a Changelog and Semantic Ve
 
 ## [Unreleased]
 
+- Redesigned the public Rabit website with app previews, connected feature guides and separate setup instructions for offline Android and the self-hosted web app. Existing page addresses and home bookmarks still work.
+
 ## [1.4.0] - Redesign
 
 - New Plus Jakarta Sans visual system on Android and web, with light, dark, and Japanese-accent themes, dense layout, and hide-points options.

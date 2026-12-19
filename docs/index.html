@@ -1,13 +1,123 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Build a routine one day at a time | Rabit</title><meta name="description" content="Rabit is an open-source habit tracker for Android and the web.">
-<link rel="icon" href="landing/img/favicon.png"><link rel="stylesheet" href="landing/styles.css"></head>
-<body><a class="skip" href="#main">Skip to content</a><header class="nav"><div class="wrap nav-in">
-<a class="brand" href="index.html"><img src="landing/img/logo.png" alt="" width="34" height="34">Rabit</a>
-<nav class="nav-links" aria-label="Main navigation"><a href="features/index.html">Features</a><a href="index.html#how">How it works</a><a href="index.html#privacy">Offline &amp; sync</a></nav>
-<a class="button" href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases">Get Rabit</a></div></header><main id="main"><section class="hero wrap"><div><p class="eyebrow">A habit tracker for real life</p><h1>Build a routine, one day at a time.</h1><p class="lead">Plan a run, check in, and see your progress add up. Partial days count, too.</p><div class="hero-actions"><a class="button" href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases">Get Rabit for Android</a><a class="text-link" href="features/index.html">Explore the features</a></div><p class="caption">Free and open source · Works offline on Android</p></div><div><div class="hero-art"><img class="screen" src="landing/img/runs-desktop.webp" alt="Rabit in the browser showing today’s habits and progress charts" width="800" height="500" loading="eager"></div><p class="caption">The Today view in the browser app</p></div></section>
-<section class="section wrap" id="features"><div class="section-heading"><div><p class="eyebrow">A little structure, less friction</p><h2>Make room for progress.</h2></div><a class="text-link" href="features/index.html">See all features</a></div><div class="split"><div class="visual phone-visual"><img class="screen" src="landing/img/quicklog-mobile.webp" alt="Quick Log in the browser with done, skip, partial and comment options" width="390" height="780" loading="lazy"></div><div class="split-copy"><p class="eyebrow">Quick check-ins</p><h2>Meet yourself where you are.</h2><p class="lead">Done, partial, or skipped. Add a note if you want, and undo a check-in if you change your mind.</p><a class="text-link" href="features/check-ins.html">Explore check-ins</a><p class="caption">Quick Log in the browser app</p></div></div><div class="feature-lines"><article><h3>Make a plan</h3><p>Bring your habits together in a run with a length that suits you.</p><a class="text-link" href="features/runs.html">Explore runs</a></article><article><h3>See what adds up</h3><p>Follow days with progress, points, and charts at a glance.</p><a class="text-link" href="features/progress.html">Explore progress</a></article><article><h3>Keep your data close</h3><p>Use Android offline, or sync through a server you host.</p><a class="text-link" href="features/offline-sync.html">Explore offline &amp; sync</a></article></div></section>
-<section class="section wrap" id="how"><div class="section-heading"><div><p class="eyebrow">How it works</p><h2>A simple rhythm.</h2></div></div><div class="detail-points"><article><h3>1. Plan a run</h3><p>Choose a length and add the habits you want to track.</p></article><article><h3>2. Check in</h3><p>Record what happened today, even if it was only part of the plan.</p></article><article><h3>3. Look back</h3><p>See your progress over the days of your run.</p></article></div></section>
-<section class="band" id="privacy"><div class="wrap split"><div><p class="eyebrow">Your setup, your choice</p><h2>Offline first. Sync on your terms.</h2><p>Use Rabit on Android without a server. For sync and the browser app, connect to your own server.</p></div><div><a class="text-link" href="features/offline-sync.html">Learn about offline &amp; sync</a><br><a class="text-link" href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker">Browse the open-source code</a></div></div></section></main>
-<footer class="footer"><div class="wrap footer-in"><a class="brand" href="index.html"><img src="landing/img/logo.png" alt="" width="34" height="34">Rabit</a>
-<nav aria-label="Footer"><a href="features/index.html">Features</a><a href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker">GitHub</a><a href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases">Releases</a><a href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/blob/main/LICENSE">MIT License</a></nav><small>Open source, made for the everyday.</small></div></footer></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rabit – Open-source habit tracker for Android and the web</title>
+  <meta name="description" content="Build a routine with short habit runs, daily check-ins and progress charts. Use Rabit offline on Android or host your own web app.">
+  <link rel="canonical" href="https://creativecheebs.github.io/Rabit-Habit-Tracker/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Rabit – Open-source habit tracker for Android and the web">
+  <meta property="og:description" content="Build a routine with short habit runs, daily check-ins and progress charts. Use Rabit offline on Android or host your own web app.">
+  <meta property="og:url" content="https://creativecheebs.github.io/Rabit-Habit-Tracker/">
+  <meta property="og:image" content="https://creativecheebs.github.io/Rabit-Habit-Tracker/landing/img/desktop.webp">
+  <meta property="og:image:alt" content="Rabit in the browser with the habit list beside the week and progress charts.">
+  <link rel="icon" href="landing/img/favicon.png">
+  <link rel="preload" href="landing/fonts/PlusJakartaSans-Variable.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="landing/styles.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"Rabit","url":"https://creativecheebs.github.io/Rabit-Habit-Tracker/","description":"Build a routine with short habit runs, daily check-ins and progress charts. Use Rabit offline on Android or host your own web app.","inLanguage":"en"}]}</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav">
+    <div class="wrap nav-in">
+      <a class="brand" href="index.html"><img src="landing/img/logo.png" width="42" height="42" alt="">Rabit</a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="features/index.html">Features</a>
+        <a href="#how">How it works</a>
+        <a href="features/offline-sync.html">Offline &amp; sync</a>
+      </nav>
+      <a class="source" href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker">GitHub <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+      <a class="button" href="get-started.html">Get started <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+
+    <section class="wrap hero">
+      <div class="hero-copy">
+        <p class="eyebrow"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 3C14 7 4 4 4 13a7 7 0 0 0 7 7c9 0 11-9 9-17ZM2 22l12-12"/></svg> Open-source habit tracker</p>
+        <h1>Grow habits<br><em>at your <span class="marked">pace.<svg viewBox="0 0 220 22" preserveAspectRatio="none" aria-hidden="true"><path d="M3 15Q90 -7 215 9Q221 11 217 15Q109 6 6 21Q0 21 3 15Z"/></svg></span></em></h1>
+        <p class="lead">Plan a routine and see your progress day by day. Even partial check-ins count.</p>
+        <div class="actions">
+          <a class="button" href="get-started.html#android"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg> <span><span class="long">Get Rabit for </span>Android</span></a>
+          <a class="text-link" href="get-started.html#web">Use on the web <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        </div>
+        <p class="note">Free · Works offline on Android</p>
+      </div>
+      <div class="garden">
+        <img class="landscape" src="landing/img/garden.webp" alt="" width="1536" height="1024" fetchpriority="high">
+        <a class="shot phone" href="landing/img/today.webp"><img width="720" height="1584" src="landing/img/today.webp" alt="Today shows a 14-day run with two of four habits checked off and progress on 11 days." fetchpriority="high"><span class="sr"> Open full-size screenshot</span></a>
+      </div>
+    </section>
+    <section class="how" id="how">
+      <div class="wrap" id="features">
+        <div class="section-head">
+          <div><p class="eyebrow">How it works</p><h2>From a plan to a daily habit.</h2></div>
+          <a class="text-link" href="features/index.html">All features <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        </div>
+        <ol class="steps">
+          <li>
+            <span class="badge tone-0"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M7 3v4m10-4v4M3 10h18M8 15h.1M12 15h.1M16 15h.1"/></svg></span>
+            <h3><a class="step-link" href="features/runs.html">Plan a run <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></h3>
+            <p>Choose a walk, a stretch or a chapter to read. Set a schedule and try it for a week.</p>
+          </li>
+          <li>
+            <span class="badge tone-1"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></span>
+            <h3><a class="step-link" href="features/check-ins.html">Check in <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></h3>
+            <p>Finished the chapter? Mark it done. Read two pages? Add a note in Quick Log, then choose Partial.</p>
+          </li>
+          <li>
+            <span class="badge tone-2"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20v-5m6 5V9m6 11V6m5 14V3"/></svg></span>
+            <h3><a class="step-link" href="features/progress.html">Review your progress <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></h3>
+            <p>Look back at your week. See which habits fit your day and decide what to keep.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+    <section class="wrap split showcase">
+      <figure class="example"><div class="mount"><a class="shot phone" href="landing/img/quick.webp"><img width="720" height="1584" src="landing/img/quick.webp" alt="Quick Log for Read 10 pages, with Skip, Done, Partial and Comment controls." loading="lazy"><span class="sr"> Open full-size screenshot</span></a></div><figcaption>Web app preview with sample data · <a href="landing/img/quick.webp">View full size</a></figcaption></figure>
+      <div>
+        <p class="eyebrow">Quick Log</p>
+        <h2>One habit at a time.</h2>
+        <p class="lead">Give each habit a moment of its own. Mark it done, partial or skipped, then move straight to the next one.</p>
+        <a class="text-link" href="features/check-ins.html">Explore check-ins <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      </div>
+    </section>
+    <section class="band" id="privacy">
+      <div class="wrap split">
+        <div>
+          <p class="eyebrow">Offline &amp; sync</p>
+          <h2>Start on your phone.</h2>
+          <p class="lead">Your habits can stay on Android. If you want to check in at your desk too, connect to a Rabit server you host.</p>
+          <a class="text-link" href="features/offline-sync.html">Compare your options <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        </div>
+        <figure class="example"><div class="mount"><a class="shot desktop" href="landing/img/desktop.webp"><img width="2600" height="1888" src="landing/img/desktop.webp" alt="Rabit in the browser with the habit list beside the week and progress charts." loading="lazy"><span class="sr"> Open full-size screenshot</span></a></div><figcaption>Web app preview with sample data · <a href="landing/img/desktop.webp">View full size</a></figcaption></figure>
+      </div>
+    </section>
+  </main>
+  <footer class="footer">
+    <div class="wrap footer-in">
+      <div><a class="brand" href="index.html"><img src="landing/img/logo.png" width="42" height="42" alt="">Rabit</a><p>Open-source habit tracking for Android and the web.</p></div>
+      <nav aria-label="Explore">
+        <strong>Explore</strong>
+        <a href="features/index.html">All features</a>
+        <a href="features/runs.html">Habit runs</a>
+        <a href="features/check-ins.html">Check-ins</a>
+        <a href="features/progress.html">Progress</a>
+      </nav>
+      <nav aria-label="Setup">
+        <strong>Get started</strong>
+        <a href="get-started.html#android">Android</a>
+        <a href="get-started.html#web">Web setup</a>
+        <a href="features/offline-sync.html">Offline &amp; sync</a>
+      </nav>
+      <nav aria-label="Project">
+        <strong>Open source</strong>
+        <a href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker">GitHub</a>
+        <a href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases">Releases</a>
+        <a href="https://github.com/CreativeCheebs/Rabit-Habit-Tracker/blob/main/LICENSE">MIT license</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

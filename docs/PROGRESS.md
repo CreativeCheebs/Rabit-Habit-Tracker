@@ -1,5 +1,12 @@
 # Habit Lab — progress log
 
+## Public website and setup guide (2026-12-20)
+
+- Rebuilt the six existing pages and added Get started with separate Android and hosted web instructions. Kept the original URLs and bookmark targets. The site uses a generated garden illustration and real browser captures with sample data. The Android download is labeled separately from the web previews because the latest GitHub APK checked was 1.2.0.
+- Three independent reviews covered code, usability and test coverage. Fixed the enlarged-text header, first-use guidance, comment order and progress example. The [navigation map](../ui-qa/docs/public-site.md) records the visitor paths.
+- Passed `.\gradlew.bat tasks --all --offline`, `node --check ui-qa/public-site-check.mjs` and `node ui-qa/public-site-check.mjs`. Chromium verified seven pages at six widths from 320 to 1440 px at 100% and 200% text, 22 local destinations, keyboard navigation, setup with images blocked, and no orphan pages. Reviewed desktop, tablet and phone screenshots. GitHub project, releases, Docker guide and license returned HTTP 200. No physical device check.
+- GitHub Pages serves the static site from docs on main. The sync service does not serve these pages. The owner approved publishing the public website. The Android release and sync server remain separate.
+
 Running record of what is built, what is live, and every operational lesson
 learned. Read this file first before continuing work; append to it when you
 finish a step (the owner commits after every step).
