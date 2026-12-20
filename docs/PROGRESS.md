@@ -1,5 +1,14 @@
 # Habit Lab — progress log
 
+## Android and hosted app 1.5.0 (2026-12-20)
+
+- Published Rabit 1.5.0 (15) to the owner’s F-Droid repository without overwriting. HTTP 200. The index confirmed code 15 as newest, the same signing certificate as 1.4.1 and the exact APK SHA-256 `244846029b54da8716d669bff5e7b52ebee457ff76a72e02f685b370c77fd2e7`.
+- Fixed first-run QR sign-in by closing the welcome dialog before opening the scanner. First launch and Settings offer Scan to sign in. The phone shows the server before submission, suspends capture in the background, supports manual entry and clears spent codes. Only offline onboarding creates sample habits. A late sync response cannot overwrite a new account’s sync position.
+- Three independent reviews covered code quality, accessibility and coverage. Added parser and sync regression tests plus a QA-only Maestro flow. Replaced the JVM-only date formatter that failed in iOS CI.
+- Passed `.\gradlew.bat tasks --all --offline` in both builds, `.\gradlew.bat :composeApp:assembleQa :composeApp:jvmTest :composeApp:ktlintCheck :composeApp:detekt --offline --continue --console=plain` (130 tests, detekt reported NO-SOURCE), `.\gradlew.bat :composeApp:assembleRelease --offline --no-daemon --console=plain` and `.\gradlew.bat test buildFatJar --offline --console=plain` in sync-server (45 tests). Signing verification passed v2 and v3.
+- Passed `node --test ui-qa/about-sync-test.mjs ui-qa/streak-test.mjs ui-qa/yaml-test.mjs` (23 tests), `node ui-qa/offline-runs-check.mjs`, `node ui-qa/offline-adhd-check.mjs` and `node ui-qa/public-site-check.mjs`. A disposable TEST account signed in through the browser. OpenCV decoded the actual displayed QR image in memory. The code yielded a working session for the expected account and reuse returned HTTP 401. No physical phone, Maestro or local iOS simulator run.
+- Preserved the previous production image, jar, environment and data before switching production to the exact image verified on TEST. Both health checks passed. All five served web files matched the release, including the QR generator. Production settings and all existing database files were byte-identical after restart.
+
 ## Public website and setup guide (2026-12-20)
 
 - Rebuilt the six existing pages and added Get started with separate Android and hosted web instructions. Kept the original URLs and bookmark targets. The site uses a generated garden illustration and real browser captures with sample data. The Android download is labeled separately from the web previews because the latest GitHub APK checked was 1.2.0.

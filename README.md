@@ -5,7 +5,7 @@ Build a routine one day at a time. Rabit helps you plan a habit run, check in ea
 ## What you can do
 
 - **Plan a run:** choose its length and habits, then track each day in one place.
-- **Check in quickly:** record a habit as done, partial, or skipped, with an optional note.
+- **Check in quickly.** Open **Quick Log** on Android or the web to see one habit at a time. Add an optional comment, then choose Done, Partial, or Skip. The strip fills as you log each habit. Use Undo to go back.
 - **See your progress:** review daily completion, impact points, and run charts.
 - **Keep control of your data:** use Android offline, or sync through a server you host.
 - **Share an update:** on Android, choose which habits can appear in a copied daily text summary. Sharing choices currently stay on that device.
@@ -24,7 +24,9 @@ These screenshots show earlier builds; some controls and labels have since chang
 
 ## Get started
 
-**Android:** Download the signed [Rabit 1.2.0 APK](https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases/tag/v1.2.0). Open Rabit and choose offline use or connect to your own sync server.
+**Android** — Install Rabit from your configured F-Droid repository or choose an APK from [GitHub Releases](https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases). The available versions may differ. Choose **Use offline** for a starter run.
+
+**Scan to sign in** — With Android 1.5.0 or later, open **Settings → Sign in on Android → Show QR code** in the signed-in web app. On your phone, tap **Scan to sign in** on the welcome screen or in Settings. Check that the server address matches your browser before tapping **Sign in**. Each code works once and expires in five minutes. Keep it private. If the camera is unavailable, choose **Enter code manually**.
 
 **Browser:** The web app is included with the self-hosted sync server. Follow the [Docker setup guide](docs/docker.md), then open your server's address in a browser and create an account.
 

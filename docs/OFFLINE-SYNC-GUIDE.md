@@ -8,6 +8,14 @@ the new app gets it right from the first day instead of adding it later.
 
 It is written for a person or an AI that has never seen JitterBug.
 
+> **What actually shipped (2026-11):** the phone app keeps its own SQLite copy
+> through SQLDelight and syncs with the Ktor server as described in sections
+> 1, 3–7. The web app instead keeps its copy as a full mirror in the browser's
+> localStorage with a queued-edits list (see `sync-server/.../webapp/app.js`
+> `mergeIncoming`/`sync`), not SQLite-over-WebAssembly. There is no shared
+> `sync-core` Kotlin module and no Kotlin/Wasm build — section 2's
+> "Kotlin everywhere" table is the original aspiration, kept for reference.
+
 ---
 
 ## 1. Decide this on day one: offline app + sync server
