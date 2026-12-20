@@ -16,6 +16,7 @@ import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import app.habitlab.db.HabitDatabase
 import app.habitlab.sync.ensureSyncTriggers
 import app.habitlab.ui.HabitLabApp
+import app.habitlab.ui.HabitReminders
 import app.habitlab.ui.palette
 import java.io.File
 import java.time.LocalDate
@@ -30,6 +31,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         openDatabase()
+        // Alarms are wiped by a force-stop; re-arm saved habit reminders. Never let this block startup.
+        runCatching { HabitReminders.rescheduleAll(this) }
         exportBackupLauncher =
             registerForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.sqlite3")) { uri ->
                 if (uri != null) exportBackup(uri)
@@ -43,6 +46,7 @@ class MainActivity : ComponentActivity() {
                 HabitLabApp(
                     db,
                     today.value,
+                    onFirstOfflineUse = { seedIfNeeded(db) },
                     onExportBackup = { exportBackupLauncher.launch("HabitLab-backup.rabitbackup") },
                     onImportBackup = { importBackupLauncher.launch(arrayOf("*/*")) },
                 )
@@ -66,7 +70,8 @@ class MainActivity : ComponentActivity() {
     private fun openDatabase() {
         driver = AndroidSqliteDriver(HabitDatabase.Schema, applicationContext, DATABASE_NAME)
         ensureSyncTriggers(driver)
-        database.value = HabitDatabase(driver).also(::seedIfNeeded)
+        // The starter run belongs to offline onboarding. Never export it into a new web session.
+        database.value = HabitDatabase(driver)
     }
 
     private fun exportBackup(uri: Uri) {

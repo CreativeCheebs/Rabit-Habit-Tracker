@@ -1,0 +1,25 @@
+appId: app.habitlab
+---
+# Simple Quick Log mode: toggle it on in Settings and confirm Quick Log drops
+# the detailed header, then toggle it back off so the device is left as found.
+# Never logs a check-in. Assumes the seeded run from the other flows and that
+# Simple Quick Log starts off.
+- launchApp
+- tapOn:
+    text: Settings
+- tapOn:
+    text: Simple Quick Log
+- tapOn:
+    text: Quick Log
+- assertNotVisible: Quick check-in
+- takeScreenshot:
+    path: simple-quicklog
+- tapOn:
+    text: Settings
+- tapOn:
+    text: Simple Quick Log
+- tapOn:
+    text: Quick Log
+- assertVisible: Quick check-in
+- takeScreenshot:
+    path: quicklog-restored

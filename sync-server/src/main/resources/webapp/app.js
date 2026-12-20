@@ -1,7 +1,8 @@
 'use strict';
 /* Habit Lab desktop web client: thin sync mirror + desktop screens. */
 import { parseRunYaml, serializeRunYaml, YAML_GUIDE_PROMPT } from './yaml.js';
-import { streakLength } from './streak.js';
+import qrcodegen from './qrcodegen.js';
+import { streakLength, progressCounts } from './streak.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,6 +29,7 @@ const ICONS = {
   energy: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z',
   star: 'm12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z',
   check: 'M20 6 9 17l-5-5',
+  half: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 3v18',
   flame: 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z',
   chart: 'M3 3v18h18M18 17V9M13 17V5M8 17v-3',
   trend: 'm22 7-8.5 8.5-5-5L2 17M16 7h6v6',
@@ -81,19 +83,74 @@ function randHex(n) {
 function uuid() {
   return [8, 4, 4, 4, 12].map((n) => randHex(n / 2)).join('-');
 }
-function toast(msg) {
+/* One snackbar at a time. With `undo` it shows an Undo button for 5 seconds; the
+ * text is also announced through a polite live region, and Ctrl/Cmd+Z triggers
+ * the same undo so keyboard users do not have to tab to the end of the page. */
+const UNDO_MS = 5000;
+let snackUndo = null;
+function hideSnack() {
+  clearTimeout(window.snackTimer);
+  snackUndo = null;
+  $('snack')?.classList.remove('show');
+}
+function runSnackUndo() {
+  const fn = snackUndo;
+  if (!fn) return;
+  hideSnack();
+  fn();
+  toast('Undone');
+}
+function armSnack() {
+  clearTimeout(window.snackTimer);
+  window.snackTimer = setTimeout(hideSnack, snackUndo ? UNDO_MS : 2200);
+}
+function toast(msg, undo) {
   let el = $('snack');
+  let live = $('snackLive');
+  if (!live) {
+    live = document.createElement('div');
+    live.id = 'snackLive';
+    live.className = 'sr-only';
+    live.setAttribute('role', 'status');
+    live.setAttribute('aria-live', 'polite');
+    live.setAttribute('aria-atomic', 'true');
+    document.body.appendChild(live);
+  }
   if (!el) {
     el = document.createElement('div');
     el.id = 'snack';
     el.className = 'snack';
+    el.addEventListener('mouseenter', () => clearTimeout(window.snackTimer));
+    el.addEventListener('mouseleave', armSnack);
+    el.addEventListener('focusin', () => clearTimeout(window.snackTimer));
+    el.addEventListener('focusout', armSnack);
     document.body.appendChild(el);
   }
-  el.textContent = msg;
+  const text = document.createElement('span');
+  text.textContent = msg;
+  el.replaceChildren(text);
+  snackUndo = typeof undo === 'function' ? undo : null;
+  if (snackUndo) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'snack-undo';
+    button.textContent = 'Undo';
+    button.setAttribute('aria-keyshortcuts', 'Control+Z Meta+Z');
+    button.addEventListener('click', runSnackUndo);
+    el.append(button);
+  }
   el.classList.add('show');
-  clearTimeout(window.snackTimer);
-  window.snackTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  live.textContent = '';
+  setTimeout(() => { live.textContent = snackUndo ? `${msg}. Press ${/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘Z' : 'Ctrl+Z'} to undo.` : msg; }, 40);
+  armSnack();
 }
+document.addEventListener('keydown', (e) => {
+  if (!snackUndo || e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+  const t = e.target;
+  if (t instanceof Element && t.closest('input,textarea,select,[contenteditable]')) return;
+  e.preventDefault();
+  runSnackUndo();
+});
 
 /* ---------- local mirror ---------- */
 const LS = { account: 'habitlab.account', key: 'habitlab.key', device: 'habitlab.device', token: 'habitlab.token', clock: 'habitlab.clock', db: 'habitlab.db', inf: 'habitlab.infinite' };
@@ -254,7 +311,7 @@ async function sync() {
     renderCurrent();
   } catch (e) {
     setSync(e.message === 'auth' ? 'err' : '', e.message === 'auth' ? 'Sign in again' : 'Offline');
-    if (e.message === 'auth') signOut();
+    if (e.message === 'auth') authExpired();
   } finally {
     syncing = false;
     if (syncQueued) { syncQueued = false; sync(); } else renderCurrent();
@@ -395,7 +452,7 @@ function showView(id) {
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   $('topTitle').textContent = TITLES[id] || id;
-  $('topDate').textContent = id === 'runs' ? new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+  $('topDate').textContent = id === 'runs' ? new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) : '';
   $('topActions').innerHTML = '';
   window.scrollTo(0, 0);
   renderCurrent();
@@ -447,7 +504,16 @@ document.querySelectorAll('.sidenav [data-view]').forEach((b) => b.addEventListe
 function setLoggedIn(on) {
   $('desk').style.display = on ? '' : 'none';
   $('loginWrap').style.display = on ? 'none' : '';
-  if (!on) return;
+  if (!on) {
+    hideSnack();
+    quickList = [];
+    quickResults = [];
+    quickLogged.clear();
+    quickSession = '';
+    quickCommentOpen = false;
+    $('quickBody').replaceChildren();
+    return;
+  }
   const a = localStorage.getItem(LS.account) || '';
   $('acctBtn').textContent = (a[0] || '?').toUpperCase();
   $('sideUser').textContent = a;
@@ -467,6 +533,20 @@ function signOut() {
   mirror = {}; dirty = new Map();
   setLoggedIn(false);
   $('loginPass').value = '';
+}
+/**
+ * The server rejected our credentials mid-sync. Unlike an explicit sign-out, this keeps the
+ * offline mirror, the queued edits, the device id and the clock: signing back in resumes sync
+ * instead of destroying unsynced work.
+ */
+function authExpired() {
+  localStorage.removeItem(LS.key);
+  setLoggedIn(false);
+  $('loginUser').value = localStorage.getItem(LS.account) || '';
+  $('loginPass').value = '';
+  const err = $('loginError');
+  err.textContent = 'Your sign-in expired. Sign in again — nothing on this device was deleted.';
+  err.classList.add('show');
 }
 /* The welcome is stored per account in this browser, independently of sign-out. */
 let welcomePage = 0;
@@ -567,7 +647,7 @@ const TOKENS = {
       streak: '#F08A64', 'streak-soft': '#3A1A12', 'streak-ink': '#F08A64', error: '#F08A8E', 'error-soft': '#331517', partial: '#D9A21C' },
   },
 };
-let prefs = { mode: 'system', style: 'classic', accent: 'green', dense: false, hidePoints: false };
+let prefs = { mode: 'system', style: 'classic', accent: 'green', dense: false, hidePoints: false, reduceMotion: false, simpleQuick: false };
 try { prefs = { ...prefs, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch (e) { /* keep defaults */ }
 if (!Object.hasOwn(TOKENS, prefs.style)) prefs.style = 'classic';
 if (!Object.hasOwn(ACCENTS.classic, prefs.accent)) prefs.accent = 'green';
@@ -600,6 +680,7 @@ function applyPrefs() {
   if (meta) meta.setAttribute('content', tokens.bg);
   document.body.classList.toggle('dense', !!prefs.dense);
   document.body.classList.toggle('hide-points', !!prefs.hidePoints);
+  document.body.classList.toggle('reduce-motion', !!prefs.reduceMotion);
 }
 /** Monday-start week of an ISO day. */
 function weekStart(iso) {
@@ -612,9 +693,10 @@ function habitMeta(h, day) {
   if (day && h.recurrence_type !== 'interval') {
     const from = weekStart(day);
     const n = rows('check_in').filter((c) => c.habit_uid === h.uid && c.day >= from && c.day <= day && (c.state === 'done' || c.state === 'partial')).length;
-    text += ` · ${n} of ${Number(h.recurrence_value) || 1} this week`;
+    text = `${n} of ${Number(h.recurrence_value) || 1} this week`;
   }
-  return `${text}<span class="pts"> · ${Number(h.impact_points) || 0} pts</span>`;
+  const points = Number(h.impact_points) || 0;
+  return `${text}<span class="pts"> · ${points}&nbsp;${points === 1 ? 'pt' : 'pts'}</span>`;
 }
 async function tokenRequest(method, path, body) {
   const headers = { 'X-Account-Id': localStorage.getItem(LS.account) || '', 'Authorization': 'Bearer ' + (localStorage.getItem(LS.key) || '') };
@@ -652,7 +734,57 @@ async function refreshTokens() {
     }
   } catch (e) { if (list.isConnected) list.textContent = e.message; }
 }
+/* Keep in step with docs/DECISIONS.md ("Waiting on you" and "Decided") and CHANGELOG.md. */
+const APP_VERSION = '1.5.0';
+const CHANGES = [
+  ['1.5.0', 'Progress counts any day with progress; Undo after every log; Simple Quick Log; reduce motion; opt-in phone reminders; QR sign-in.'],
+  ['1.4.1', 'Share separates Run so far from Full challenge completion.'],
+  ['1.4.0', 'New visual design: hero ring, week strip and run editor on Android and web.'],
+  ['1.3.0', '21-day history, burnup forecast and past-run editing.'],
+  ['1.2.0', 'One current run; stopped-run history is read-only.'],
+];
+const WAITING_ON_OWNER = [
+  ['Mood and energy check-in', 'An optional one-tap daily check-in; it is health data, so it needs opt-in, export and delete.'],
+  ['Medication habit', 'A private “take medication” habit with a gentle reminder, or just an ordinary habit.'],
+  ['Home-screen widget', 'Build it after reminders prove themselves on the phone, or skip it.'],
+  ['Browser notifications', 'Web push only for HTTPS servers; it routes messages through Google, Mozilla or Apple.'],
+  ['Accountability partner', 'A friend sees a read-only “done today” link; needs new permissions and a security review.'],
+  ['iOS release', 'Publish an iPhone app; needs an Apple developer account, a Mac and device testing.'],
+  ['AI helper', 'An optional “shrink this habit” helper on a private model, or no AI at all.'],
+  ['Habit limit', 'Warn above 5 habits in a run, use another number, or never warn.'],
+  ['First-run choice', 'Ask new users “Simple or Detailed?”, or keep Detailed with Simple in Settings.'],
+  ['How we measure success', 'Your own daily use plus about 5 short ADHD-user interviews per release, no usage tracking.'],
+  ['Sign-in sessions', 'A device stays signed in until the server secret changes. Accept, or make sign-ins expire and revokable.'],
+  ['Open registration', 'Anyone who can reach the server can create an account. Keep it open, or close it by default.'],
+  ['Server reach', 'The server is reached directly on the home network, with no proxy in front. Confirm this stays as is.'],
+  ['Undo coverage', 'Undo covers Today taps and Quick Log. Extend it to goals, trackers and run edits, or keep this scope.'],
+  ['Widget framing trust', 'Any signed-in account that links a dashboard widens widget display for everyone. Restrict to a fixed list, or keep it open.'],
+  ['Deleted versus edited', 'A deleted item always wins over a later edit from another device. Keep this, or prefer the newest change.'],
+  ['Days logged', 'The completed-run share counts any log, including skipped days, as logged. Count only done and partly-done days instead.'],
+  ['Offline label', 'The apps show offline quietly in the sync line. Add an explicit offline note, or keep it quiet.'],
+  ['Sync error wording', 'Sync errors now use plain wording with no codes. Keep codes available for support, or keep plain wording only.'],
+];
+const RECENTLY_DECIDED = [
+  'Android app work is authorised.',
+  'Phone reminders come first: opt-in, kept on the phone, no Google or Firebase push.',
+  'Progress is “days with progress”; the streak counts any day with progress.',
+  'Undo after every log; days without a log are shown neutrally as “Not logged”.',
+  'A Simple view in Quick Log, a reduce-motion setting and larger tap targets.',
+  'Production runs as a container on 8789 with its database outside it (same 1.5.0 code as test).',
+];
+let aboutOpen = false;
+function aboutCard() {
+  return `<details class="set-card about" id="aboutCard"${aboutOpen ? ' open' : ''}><summary><h3>About Rabit</h3><span class="caption">Version ${APP_VERSION}</span></summary>
+    <p class="caption">Rabit is being shaped to be kind to ADHD brains: few steps, no shame, and progress that counts on imperfect days.</p>
+    <h4>What's new</h4>
+    <ul class="about-list">${CHANGES.map(([version, summary]) => `<li><b>${esc(version)}.</b> ${esc(summary)}</li>`).join('')}</ul>
+    <h4>Future roadmap — waiting on the owner's decision</h4>
+    <ol class="about-list">${WAITING_ON_OWNER.map(([title, text]) => `<li><b>${esc(title)}.</b> ${esc(text)}</li>`).join('')}</ol>
+    <h4>Recently decided</h4>
+    <ul class="about-list">${RECENTLY_DECIDED.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
+}
 function renderSettings() {
+  stopQrCountdown();
   const body = $('settingsBody');
   const account = localStorage.getItem(LS.account) || '';
   const dark = isDark();
@@ -662,18 +794,30 @@ function renderSettings() {
     <span class="field-label" id="setStyleLbl">Style</span>
     <div class="chip-row" role="group" aria-labelledby="setStyleLbl">${STYLES.map(([k, l]) => `<button type="button" class="chip${prefs.style === k ? ' selected' : ''}" aria-pressed="${prefs.style === k}" data-style="${k}">${l}</button>`).join('')}</div>
     <span class="field-label" id="setAccentLbl">Accent colour</span>
-    <div class="swatch-row" role="group" aria-labelledby="setAccentLbl">${Object.entries(ACCENTS[prefs.style]).map(([k, [light, darkHex, name]]) => `<button type="button" class="swatch${prefs.accent === k ? ' on' : ''}" data-accent="${k}" style="background:${dark ? darkHex : light}" aria-pressed="${prefs.accent === k}" aria-label="Accent ${name}" title="${name}">${prefs.accent === k ? svg('check', 16) : ''}</button>`).join('')}</div></div>
+    <div class="swatch-row" role="group" aria-labelledby="setAccentLbl">${Object.entries(ACCENTS[prefs.style]).map(([k, [light, darkHex, name]]) => `<button type="button" class="swatch${prefs.accent === k ? ' on' : ''}" data-accent="${k}" style="background:${dark ? darkHex : light}" aria-pressed="${prefs.accent === k}" aria-label="Accent ${name}" title="${name}">${prefs.accent === k ? svg('check', 16) : ''}</button>`).join('')}</div>
+    <label class="set-row"><div><b>Reduce motion</b><div class="caption">Turns off animations and transitions. Always on when your device asks for reduced motion.</div></div>
+      <span class="switch"><input type="checkbox" id="setMotion" aria-label="Reduce motion"${prefs.reduceMotion ? ' checked' : ''}><i></i></span></label>
+    <label class="set-row"><div><b>Simple Quick Log</b><div class="caption">Quick Log shows only your progress, such as “2 of 5”, with no points.</div></div>
+      <span class="switch"><input type="checkbox" id="setSimpleQuick" aria-label="Simple Quick Log"${prefs.simpleQuick ? ' checked' : ''}><i></i></span></label></div>
     <div class="set-card"><h3>Habit list</h3>
-    <div class="set-row"><div><b>Dense layout</b><div class="caption">Compact habit rows without the schedule line. For long lists.</div></div>
-      <label class="switch"><input type="checkbox" id="setDense" aria-label="Dense layout"${prefs.dense ? ' checked' : ''}><i></i></label></div>
-    <div class="set-row"><div><b>Hide points</b><div class="caption">Hides impact points on habits, the run summary and the points charts.</div></div>
-      <label class="switch"><input type="checkbox" id="setHide" aria-label="Hide points"${prefs.hidePoints ? ' checked' : ''}><i></i></label></div></div>
+    <label class="set-row"><div><b>Dense layout</b><div class="caption">Compact habit rows without the schedule line. For long lists.</div></div>
+      <span class="switch"><input type="checkbox" id="setDense" aria-label="Dense layout"${prefs.dense ? ' checked' : ''}><i></i></span></label>
+    <label class="set-row"><div><b>Hide points</b><div class="caption">Hides impact points on habits, the run summary and the points charts.</div></div>
+      <span class="switch"><input type="checkbox" id="setHide" aria-label="Hide points"${prefs.hidePoints ? ' checked' : ''}><i></i></span></label></div>
     <div class="set-card"><h3>Sync server</h3><div class="caption">This page is served by your sync server, so it is the same address the Android app connects to.</div>
     <div class="set-row"><div><b>${esc(location.origin)}</b><div class="caption">Signed in as ${esc(account)}</div></div><button class="btn" id="setSignOut">Sign out</button></div></div>
+    <div class="set-card"><h3>Sign in on Android</h3><div class="caption">Show a QR code, then scan it from Settings on your phone. Each code signs in once and expires after 5 minutes — hide it after scanning. Never send it to anyone.</div>
+    <button class="build-button" type="button" id="qrShow">Show QR code</button>
+    <div id="qrWrap" hidden><canvas id="qrCanvas" role="img" aria-label="QR code to sign in on Android"></canvas>
+    <div class="caption" id="qrExpiry" aria-hidden="true"></div><div class="caption" id="qrLive" role="status"></div>
+    <label class="field-label" for="qrCodeValue">Code (if the camera cannot scan it)</label><input class="field" id="qrCodeValue" readonly>
+    <div class="qr-actions"><button class="btn small" type="button" id="qrCopy">Copy code</button><button class="btn small" type="button" id="qrRefresh">New code</button><button class="btn small" type="button" id="qrHide">Hide</button></div></div>
+    <div id="qrError" class="login-error" role="alert"></div></div>
     <div class="set-card"><h3>API tokens</h3><div class="caption">Connect another app with read-only access to your synced habits, runs, run memberships and check-ins. Tokens expire after 90 days. Treat them like passwords.</div>
     <form id="apiTokenForm"><label class="field-label" for="apiTokenName">Token name</label><input class="field" id="apiTokenName" required maxlength="80" placeholder="For example, My calendar"><button class="build-button" type="submit" id="apiTokenCreate">Create token</button></form>
     <div id="apiTokenResult" hidden><p class="caption">Copy this token now. It will not be shown again.</p><label class="field-label" for="apiTokenValue">New token</label><input class="field" id="apiTokenValue" readonly><button class="btn" type="button" id="apiTokenCopy">Copy token</button><p class="caption">API address: ${esc(location.origin)}/api/integration/habit</p></div>
-    <div id="apiTokenError" class="login-error" role="alert"></div><div id="apiTokenList" class="caption">Loading tokens…</div></div>`;
+    <div id="apiTokenError" class="login-error" role="alert"></div><div id="apiTokenList" class="caption">Loading tokens…</div></div>
+    ${aboutCard()}`;
   body.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { prefs.mode = b.dataset.mode; savePrefs(); applyPrefs(); renderSettings(); }));
   body.querySelectorAll('[data-style]').forEach((b) => b.addEventListener('click', () => {
     // Switching to Japanese starts on Ai indigo; the accent can be changed afterwards.
@@ -685,6 +829,9 @@ function renderSettings() {
   body.querySelectorAll('[data-accent]').forEach((b) => b.addEventListener('click', () => { prefs.accent = b.dataset.accent; savePrefs(); applyPrefs(); renderSettings(); body.querySelector(`[data-accent="${prefs.accent}"]`)?.focus(); }));
   $('setDense').addEventListener('change', (e) => { prefs.dense = e.target.checked; savePrefs(); applyPrefs(); });
   $('setHide').addEventListener('change', (e) => { prefs.hidePoints = e.target.checked; savePrefs(); applyPrefs(); });
+  $('setMotion').addEventListener('change', (e) => { prefs.reduceMotion = e.target.checked; savePrefs(); applyPrefs(); });
+  $('setSimpleQuick').addEventListener('change', (e) => { prefs.simpleQuick = e.target.checked; savePrefs(); });
+  $('aboutCard').addEventListener('toggle', (e) => { aboutOpen = e.target.open; });
   $('setSignOut').addEventListener('click', () => signOut());
   $('apiTokenForm').addEventListener('submit', async (e) => {
     e.preventDefault(); const button = $('apiTokenCreate'), error = $('apiTokenError');
@@ -701,7 +848,78 @@ function renderSettings() {
     try { await navigator.clipboard.writeText($('apiTokenValue').value); toast('Token copied'); }
     catch { toast('Select and copy the token'); }
   });
+  $('qrShow').addEventListener('click', () => showQrCode());
+  $('qrRefresh').addEventListener('click', () => showQrCode());
+  $('qrHide').addEventListener('click', () => hideQrCode());
+  $('qrCopy').addEventListener('click', async () => {
+    $('qrCodeValue').select();
+    try { await navigator.clipboard.writeText($('qrCodeValue').value); toast('Code copied'); }
+    catch { toast('Select and copy the code'); }
+  });
   refreshTokens();
+}
+/* Single-use QR login codes for the Android app. The code (plus this page's
+   address) is drawn as a QR code; the phone swaps it for a login session. */
+let qrTimer = 0;
+function stopQrCountdown() { if (qrTimer) { clearInterval(qrTimer); qrTimer = 0; } }
+/* Expired codes are useless, so grey the QR out and drop the copyable text. */
+function expireQrCode() {
+  $('qrCanvas').classList.add('expired');
+  $('qrCodeValue').value = '';
+  $('qrCopy').disabled = true;
+}
+function hideQrCode() {
+  stopQrCountdown();
+  const canvas = $('qrCanvas');
+  canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+  canvas.classList.remove('expired');
+  $('qrCodeValue').value = '';
+  $('qrExpiry').textContent = '';
+  $('qrLive').textContent = '';
+  $('qrCopy').disabled = false;
+  const wrap = $('qrWrap');
+  if (wrap) wrap.hidden = true;
+}
+function drawQrCode(text) {
+  const qr = qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM);
+  const canvas = $('qrCanvas');
+  const scale = 6, border = 2;
+  const px = (qr.size + border * 2) * scale;
+  canvas.width = px; canvas.height = px;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, px, px);
+  ctx.fillStyle = '#000000';
+  for (let y = 0; y < qr.size; y++) {
+    for (let x = 0; x < qr.size; x++) {
+      if (qr.getModule(x, y)) ctx.fillRect((x + border) * scale, (y + border) * scale, scale, scale);
+    }
+  }
+}
+async function showQrCode() {
+  const button = $('qrShow'), error = $('qrError');
+  error.classList.remove('show'); button.disabled = true;
+  try {
+    const created = await tokenRequest('POST', '/api/login-code');
+    drawQrCode(JSON.stringify({ v: 1, url: location.origin, code: created.code }));
+    $('qrWrap').hidden = false;
+    $('qrCanvas').classList.remove('expired');
+    $('qrCodeValue').value = created.code;
+    $('qrCopy').disabled = false;
+    stopQrCountdown();
+    const tick = () => {
+      const left = Math.max(0, Math.round((created.expiresAt - Date.now()) / 1000));
+      const text = left > 0
+        ? `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}. Scan it from Settings on your phone.`
+        : 'Expired. Show a new code.';
+      $('qrExpiry').textContent = text;
+      // The visible countdown is aria-hidden; only minute marks, the last seconds and expiry are announced.
+      if (left <= 0 || left <= 10 || left % 60 === 0) $('qrLive').textContent = text;
+      if (left <= 0) { expireQrCode(); stopQrCountdown(); }
+    };
+    tick(); qrTimer = setInterval(tick, 1000);
+    $('qrCodeValue').focus(); $('qrCodeValue').select();
+  } catch (err) { error.textContent = err.message; error.classList.add('show'); }
+  finally { button.disabled = false; }
 }
 function boot() {
   loadMirror();
@@ -738,8 +956,11 @@ function showTip(html, x, y) {
 function hideTip() { $('tip').style.display = 'none'; }
 function wireBarTips(scope) {
   scope.querySelectorAll('.chart .bar').forEach((b) => {
-    b.addEventListener('mousemove', (e) => showTip(`Day <b>${b.dataset.day}</b> · <b>${b.dataset.val}</b> pts`, e.clientX, e.clientY));
+    const tip = () => `Day <b>${b.dataset.day}</b> · <b>${b.dataset.val}</b> pts`;
+    b.addEventListener('mousemove', (e) => showTip(tip(), e.clientX, e.clientY));
     b.addEventListener('mouseleave', hideTip);
+    b.addEventListener('focus', () => { const r = b.getBoundingClientRect(); showTip(tip(), r.left + r.width / 2, r.top); });
+    b.addEventListener('blur', hideTip);
   });
 }
 function burnupPaths(values, elapsed, dur) {
@@ -761,10 +982,10 @@ function burnupPaths(values, elapsed, dur) {
 function burnupSvg(id, values, elapsed, dur, baseDay) {
   const b = burnupPaths(values, elapsed, dur);
   let dots = '';
-  b.cum.forEach((v, i) => { dots += `<circle class="dot-pt" cx="${b.X(i)}" cy="${b.Y(v)}" r="11" data-day="${baseDay + i}" data-val="${Math.round(v)}" data-label="actual"/>`; });
+  b.cum.forEach((v, i) => { dots += `<circle class="dot-pt" tabindex="0" aria-label="Day ${baseDay + i}: ${Math.round(v)} points, actual" cx="${b.X(i)}" cy="${b.Y(v)}" r="11" data-day="${baseDay + i}" data-val="${Math.round(v)}" data-label="actual"/>`; });
   for (let i = elapsed - 1; i < dur; i++) {
     const v = (b.cum[b.cum.length - 1] || 0) + b.pace * (i - elapsed + 1);
-    dots += `<circle class="dot-pt" cx="${b.X(i)}" cy="${b.Y(v)}" r="11" data-day="${baseDay + i}" data-val="${Math.round(v)}" data-label="forecast"/>`;
+    dots += `<circle class="dot-pt" tabindex="0" aria-label="Day ${baseDay + i}: ${Math.round(v)} points, forecast" cx="${b.X(i)}" cy="${b.Y(v)}" r="11" data-day="${baseDay + i}" data-val="${Math.round(v)}" data-label="forecast"/>`;
   }
   const area = b.actual ? `<defs><linearGradient id="${id}-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--accent)" stop-opacity="0"/></linearGradient></defs>
     <path d="${b.actual} L ${b.X(dur - 1)} 116 L ${b.X(0)} 116 Z" fill="url(#${id}-g)" class="area-fill"/>` : '';
@@ -777,13 +998,16 @@ function burnupSvg(id, values, elapsed, dur, baseDay) {
 }
 function wireBurnupTips(scope) {
   scope.querySelectorAll('.dot-pt').forEach((c) => {
-    c.addEventListener('mousemove', (e) => showTip(`Day <b>${c.dataset.day}</b> · <b>${c.dataset.val}</b> pts <span class="caption">${c.dataset.label}</span>`, e.clientX, e.clientY));
+    const tip = () => `Day <b>${c.dataset.day}</b> · <b>${c.dataset.val}</b> pts <span class="caption">${c.dataset.label}</span>`;
+    c.addEventListener('mousemove', (e) => showTip(tip(), e.clientX, e.clientY));
     c.addEventListener('mouseleave', hideTip);
+    c.addEventListener('focus', () => { const r = c.getBoundingClientRect(); showTip(tip(), r.left + r.width / 2, r.top); });
+    c.addEventListener('blur', hideTip);
   });
 }
 function barChart(values, todayIdx) {
   const maxE = Math.max(1, ...values);
-  const bars = values.map((v, i) => `<div class="bar${i === todayIdx ? ' today' : ''}" data-day="${i + 1}" data-val="${v}"><i style="height:${Math.max(4, Math.round((v / maxE) * 100))}%"></i></div>`).join('');
+  const bars = values.map((v, i) => `<div class="bar${i === todayIdx ? ' today' : ''}" tabindex="0" role="img" aria-label="Day ${i + 1}: ${v} points" data-day="${i + 1}" data-val="${v}"><i style="height:${Math.max(4, Math.round((v / maxE) * 100))}%"></i></div>`).join('');
   const labels = values.map((_, i) => `<span class="${i === todayIdx ? 'today' : ''}">${i + 1}</span>`).join('');
   return `<div class="chart">${bars}</div><div class="xlabels">${labels}</div>`;
 }
@@ -827,6 +1051,11 @@ function currentStreak(today) {
     return dayStatus(day, habitCache.get(run.uid));
   });
 }
+/** "X of Y days with progress" for one run, up to today or the run's last day. */
+function runProgressCounts(run, habits, today) {
+  const end = runEnd(run);
+  return progressCounts(today, run.start_date, (day) => (day > end ? null : dayStatus(day, habits)));
+}
 function streakPill(n) {
   return n > 0 ? `<span class="streak-pill" role="img" aria-label="${n}-day streak">${svg('flame', 16)}<span aria-hidden="true">${n}-day streak</span></span>` : '';
 }
@@ -834,7 +1063,7 @@ const STATE_LABEL = { none: 'not done', done: 'done', partial: 'partial', skippe
 function checkCircle(h, day, c, canLog) {
   const st = c ? safeState(c.state) || 'none' : 'none';
   const inner = st === 'done' ? svg('check', 22) : st === 'skipped' ? svg('minus', 20) : st === 'partial' ? '<i class="half" aria-hidden="true"></i>' : '';
-  const label = `${h.title}, ${STATE_LABEL[st]}.`;
+  const label = `${h.title}, ${st === 'none' && day < todayLocal() ? 'not logged' : STATE_LABEL[st]}.`;
   return canLog
     ? `<button type="button" class="check ${st}" data-click="cycleCheck" data-a="${safeId(h.uid)}" data-b="${day}" aria-label="${esc(label)} Tap to change.">${inner}</button>`
     : `<span class="check ${st} readonly" role="img" aria-label="${esc(label)}">${inner}</span>`;
@@ -860,7 +1089,7 @@ function groupedRows(list, day, canLog, editable) {
   let html = '';
   for (const [g, items] of groups) {
     const done = items.filter((h) => ci[h.uid] && (ci[h.uid].state === 'done' || ci[h.uid].state === 'partial')).length;
-    html += `<section class="hgroup"><div class="hgroup-head"><h2>${esc(g)}</h2><span>${done} of ${items.length} done</span></div>
+    html += `<section class="hgroup"><div class="hgroup-head"><h2>${esc(g)}</h2><span>${done} of ${items.length} with progress</span></div>
       <div class="hcard">${items.map((h) => habitRow(h, day, ci[h.uid], canLog, editable)).join('')}</div></section>`;
   }
   return html;
@@ -896,9 +1125,9 @@ function weekCard(day, min, max, statusFor) {
     let result = '';
     if (inRange && d <= today) {
       const s = statusFor(d);
-      result = !s || !s.due ? '' : s.complete ? 'done' : s.done + s.partial ? 'partial' : d < today ? 'missed' : '';
+      result = !s || !s.due ? '' : s.complete ? 'done' : s.done + s.partial ? 'partial' : d < today ? 'unlogged' : '';
     }
-    const label = date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }) + (result ? `, ${result === 'done' ? 'all done' : result}` : '');
+    const label = date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }) + (result ? `, ${result === 'done' ? 'all done' : result === 'unlogged' ? 'not logged' : result}` : '');
     cells += `<button type="button" class="wday${d === day ? ' selected' : ''}${d === today ? ' today' : ''}${result ? ' ' + result : ''}" data-click="pickDay" data-a="${d}" aria-pressed="${d === day}" aria-label="${esc(label)}"${inRange ? '' : ' disabled'}>
       <span class="dow" aria-hidden="true">${esc(date.toLocaleDateString(undefined, { weekday: 'narrow' }))}</span><span class="num" aria-hidden="true">${date.getDate()}</span><span class="wdot" aria-hidden="true"></span></button>`;
   }
@@ -931,21 +1160,48 @@ function canLogHabit(uid, day) {
   return !!run && run.status === 'active' && !isRunEnded(run, today) && day >= run.start_date && habitsForRun(run.uid).some((h) => h.uid === uid);
 }
 const NEXT_STATE = { '': 'done', done: 'partial', partial: 'skipped' };
+/** The live check-in of a habit and day as { state, comment }, or null; used to undo a change exactly. */
+function checkInSnapshot(habitUid, day) {
+  const key = liveCheckInKey(habitUid, day);
+  if (!key) return null;
+  const v = row('check_in', key).v;
+  return { state: v.state, comment: v.comment == null ? null : v.comment };
+}
+/** Puts a habit's check-in back to a snapshot: no snapshot clears it, otherwise state and note return. */
+function restoreCheckIn(habitUid, day, prev) {
+  const key = liveCheckInKey(habitUid, day);
+  if (!prev) { if (key) deleteRow('check_in', key); return; }
+  if (!key) { logCheckIn(habitUid, day, prev.state, prev.comment); return; }
+  const values = { state: prev.state };
+  if (prev.comment != null || row('check_in', key).v.comment != null) values.comment = prev.comment;
+  putRow('check_in', key, values);
+}
+const CHECK_TOAST = { done: 'done', partial: 'partly done', skipped: 'skipped', '': 'cleared' };
+const habitTitle = (uid) => row('habit', uid)?.v.title || 'Habit';
 /** Tap cycle: not done → done → partial → skipped → not done (the check-in is removed). */
 function cycleCheck(habitUid, day) {
   if (!canLogHabit(habitUid, day)) return;
   const key = liveCheckInKey(habitUid, day);
+  const prev = checkInSnapshot(habitUid, day);
   const cur = key ? row('check_in', key).v.state : '';
+  const focusCircle = () => document.querySelector(`[data-click="cycleCheck"][data-a="${CSS.escape(habitUid)}"][data-b="${day}"]`)?.focus();
+  let next = '';
   if (cur === 'skipped') deleteRow('check_in', key);
   else {
+    next = Object.hasOwn(NEXT_STATE, cur) ? NEXT_STATE[cur] : 'done';
     popKey = `[data-click="cycleCheck"][data-a="${CSS.escape(habitUid)}"][data-b="${day}"]`;
     setTimeout(() => { popKey = ''; }, 1000);
-    logCheckIn(habitUid, day, Object.hasOwn(NEXT_STATE, cur) ? NEXT_STATE[cur] : 'done');
+    logCheckIn(habitUid, day, next);
     renderCurrent();
   }
-  document.querySelector(`[data-click="cycleCheck"][data-a="${CSS.escape(habitUid)}"][data-b="${day}"]`)?.focus();
+  focusCircle();
+  toast(`${habitTitle(habitUid)}: ${CHECK_TOAST[next] || 'updated'}`, () => {
+    restoreCheckIn(habitUid, day, prev);
+    renderCurrent();
+    focusCircle();
+  });
 }
-/** Marks done, or skipped when already done (kept for scripted checks). */
+/** Scripted-check entry point (ui-qa/offline-runs-check.mjs): marks done, or skipped when already done. */
 function toggleDay(habitUid, day) {
   if (!canLogHabit(habitUid, day)) return;
   const cur = checkInsByDay(day)[habitUid];
@@ -963,10 +1219,10 @@ function standaloneSection(day, title = 'Standalone habits') {
 }
 function ringSvg(done, due, size) {
   const r = size / 2 - 6, c = 2 * Math.PI * r, pct = due ? done / due : 0;
-  return `<div class="ring" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${done} of ${due} done">
+  return `<div class="ring"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${done} of ${due} habits with progress">
     <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" class="ring-track" stroke-width="10"/>
     <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" class="ring-fill" stroke-width="10" stroke-linecap="round" pathLength="100" stroke-dasharray="${(pct * 100).toFixed(1)} 100" transform="rotate(-90 ${size / 2} ${size / 2})"/></svg>
-    <div class="ring-label" aria-hidden="true"><b>${done}/${due}</b><span>done</span></div></div>`;
+    <div class="ring-label" aria-hidden="true"><b>${done}/${due}</b><span>habits</span></div></div>`;
 }
 function chartCards(perDay, todayIdx, rangeLabel, caption, burnHtml, burnKey) {
   return `<section class="card chart-card pts-card"><div class="card-head"><h2>Points per day</h2><span class="caption">${caption}</span></div>
@@ -1062,11 +1318,10 @@ function renderRuns() {
   const isToday = day === today;
   const headline = !started ? `Starts ${fmtDay(run.start_date)}`
     : historyRunUid ? `Past run · ${fmtDay(run.start_date)} – ${fmtDay(endDay)}`
-      : ended ? `Run complete · ${pct}% overall`
+      : ended ? 'Run complete'
         : !isToday ? `Logging ${new Date(day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`
           : !st.due ? 'Nothing due today'
-            : doneCount === st.due ? 'Perfect day!'
-              : doneCount === 0 ? 'Fresh day — let’s go' : `Nice pace — ${st.due - doneCount} to go`;
+            : st.done === st.due ? 'Perfect day!' : '';
   const eyebrow = `${esc(run.name)} · ${historyRunUid ? 'Stopped' : ended ? 'Completed' : `Day ${dayIdx} of ${dur}`}`;
   let bars = '';
   for (let i = 0; i < dur; i++) {
@@ -1074,20 +1329,22 @@ function renderRuns() {
     let cls = 'future';
     if (d <= today) {
       const s = dayStatus(d, habits);
-      cls = !s.due ? 'rest' : s.complete ? 'done' : s.done + s.partial ? 'partial' : 'missed';
+      cls = !s.due ? 'rest' : s.complete ? 'done' : s.done + s.partial ? 'partial' : 'unlogged';
     }
-    bars += `<span class="rday ${cls}${d === day ? ' sel' : ''}" title="${esc(fmtDay(d))}"></span>`;
+    bars += `<span class="rday ${cls}${d === day ? ' sel' : ''}" title="${esc(fmtDay(d))}${cls === 'unlogged' ? ' \u00b7 Not logged' : ''}"></span>`;
   }
-  const completeDays = perDay.length ? Array.from({ length: elapsed }, (_, i) => dayStatus(addDays(run.start_date, i), habits)).filter((s) => s.complete).length : 0;
+  const progress = runProgressCounts(run, habits, today);
+  const progressLine = progress.countedDays ? `${progress.progressDays} of ${progress.countedDays} ${progress.countedDays === 1 ? 'day' : 'days'} with progress` : 'Day one is yours to start';
   const actions = historyRunUid ? '<button type="button" class="btn surface" data-click="closeRunHistory">Back to current run</button>'
     : ended ? `<button type="button" class="btn primary" data-click="startNextRun" data-a="${safeId(run.uid)}">${svg('plus', 16)} Start next run</button>`
       : `<button type="button" class="btn surface" data-click="openEdit" data-a="${safeId(run.uid)}">${svg('write', 14)} Edit run</button>`;
   body.innerHTML = `<section class="hero run-card" aria-label="${historyRunUid ? 'Past run' : 'Active run'}">
     <div class="hero-top">${ringSvg(doneCount, st.due, 96)}
-      <div class="hero-text"><span class="eyebrow">${eyebrow}</span><span class="hero-headline">${esc(headline)}</span>
-      <span class="hero-meta"><span class="pts">+${dayPts} pts ${isToday ? 'today' : 'that day'} · </span>${pct}% of run so far${readOnly ? ` · ${ended ? 'Run completed' : 'Stopped run'} · history is read-only` : ''}</span></div>
-      <div class="hero-stats"><div class="pts"><span>${isToday ? 'Today' : 'That day'}</span><b>+${dayPts} pts</b></div><div><span>Run so far</span><b>${pct}%</b></div><div class="pts"><span>Total</span><b>${earned} pts</b></div><div class="no-pts"><span>Complete days</span><b>${completeDays} / ${elapsed}</b></div></div></div>
-    <div class="run-days" role="img" aria-label="Run days: ${completeDays} of ${elapsed} complete so far, ${dur} in total" style="--n:${dur}">${bars}</div>
+      <div class="hero-text"><span class="run-label">${eyebrow}</span>
+      <h2 class="hero-progress">${progressLine}</h2>
+      ${headline ? `<span class="hero-status">${esc(headline)}</span>` : ''}
+      <span class="hero-meta"><span class="pts">+${dayPts} ${dayPts === 1 ? 'pt' : 'pts'} ${isToday ? 'today' : 'that day'} · </span>${pct}% of run so far<span class="pts run-total"> · ${earned} ${earned === 1 ? 'pt' : 'pts'} total</span>${readOnly ? ' · History is read-only' : ''}</span></div></div>
+    <div class="run-days" role="img" aria-label="Run days: ${progressLine} so far, ${dur} in total. Days without a log show as not logged." style="--n:${dur}">${bars}</div>
     <div class="hero-actions">${actions}<button type="button" class="btn ghost" data-click="openAllRuns">All runs</button></div></section>
     <div class="today-grid"><div class="today-main">
     ${visibleHabits.length ? groupedRows(visibleHabits, day, canLog, !readOnly) : `<div class="empty">${habits.length ? 'Every habit is resting on this day.' : 'This run has no habits yet. Use Edit run to add some.'}</div>`}
@@ -1158,7 +1415,7 @@ function infiniteBurnup(perDay, baseline) {
     forecast += `${forecast ? 'L' : 'M'} ${(20 + Math.min(i, 20) * 15 + (i > 20 ? (i - 20) * 15 : 0)).toFixed(1)} ${Y(v)} `;
   }
   let dots = '';
-  cum.forEach((v, i) => { dots += `<circle class="dot-pt" cx="${X(i)}" cy="${Y(v)}" r="11" data-day="D-${20 - i}" data-val="${Math.round(v)}" data-label="total"/>`; });
+  cum.forEach((v, i) => { dots += `<circle class="dot-pt" tabindex="0" aria-label="Day D-${20 - i}: ${Math.round(v)} points, total" cx="${X(i)}" cy="${Y(v)}" r="11" data-day="D-${20 - i}" data-val="${Math.round(v)}" data-label="total"/>`; });
   const area = `${actual} L ${X(20)} 116 L ${X(0)} 116 Z`;
   return `<svg viewBox="0 0 330 148" class="burnup" role="img" aria-label="Points burnup">
     <defs><linearGradient id="infinite-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--accent)" stop-opacity="0"/></linearGradient></defs>
@@ -1169,92 +1426,165 @@ function infiniteBurnup(perDay, baseline) {
     <text x="20" y="136" class="axis-label" font-size="9">${fmtDay(addDays(todayLocal(), -20))}</text><text x="285" y="136" class="axis-label" font-size="9">Today</text>${dots}</svg>`;
 }
 
-/* ---------- Quick Log (kept, nav hidden) ---------- */
+/* ---------- Quick Log ---------- */
+function quickProgress(logged, total) {
+  if (!total || logged === total) return '';
+  if (total > 24) return `<progress class="quick-strip" value="${logged}" max="${total}" aria-label="Habits logged"></progress>`;
+  const marks = Array.from({ length: total }, (_, i) =>
+    `<span class="${i < logged ? 'logged' : i === logged ? 'current' : ''}"></span>`);
+  return `<div class="quick-strip" aria-hidden="true">${marks.join('')}</div>`;
+}
+
 let quickList = [], quickResults = [], quickCommentOpen = false, quickLogged = new Set(), quickSession = '';
 function renderQuick() {
   const today = todayLocal();
   const run = activeRun();
   const endedRun = !run ? allRuns().find((candidate) => candidate.status === 'active' && isRunEnded(candidate, today)) : null;
   const host = $('quickBody');
+  host.classList.toggle('simple-quick', !!prefs.simpleQuick);
   if (endedRun) {
     quickList = [];
     quickResults = [];
-    host.innerHTML = `<div class="quick-summary"><h3 style="font-size:20px;font-weight:500">Run completed!</h3><p class="sub">There are no habits due today. Start a new run to resume Quick Log.</p><button class="btn primary" data-click="startNextRun" data-a="${safeId(endedRun.uid)}">Start next run</button></div>`;
+    host.innerHTML = `<div class="quick-summary"><h2 id="quickTitle" tabindex="-1">Run completed!</h2><p class="sub">There are no habits due today. Start a new run to resume Quick Log.</p><button class="btn primary" data-click="startNextRun" data-a="${safeId(endedRun.uid)}">Start next run</button></div>`;
     return;
   }
-  const session = today + '|' + (run ? run.uid : '');
-  if (session !== quickSession) { quickSession = session; quickLogged = new Set(); quickResults = []; }
-  const pool = run ? habitsForRun(run.uid).concat(unlinkedHabits()) : unlinkedHabits();
+  const session = JSON.stringify([localStorage.getItem(LS.account), today, run?.uid]);
+  if (session !== quickSession) {
+    quickCommentOpen = false;
+    quickSession = session;
+    quickLogged = new Set();
+    quickResults = [];
+  }
+  const pool = run && run.start_date <= today ? habitsForRun(run.uid).concat(unlinkedHabits()) : unlinkedHabits();
   quickList = dueHabits(today, pool).filter((h) => !quickLogged.has(h.uid));
-  let html = `<div class="quick-progress" style="display:flex;justify-content:space-between;margin:2px 2px 12px;max-width:460px"><strong>Today's due habits</strong><span class="pill">${quickList.length ? (quickResults.length + 1) + ' of ' + (quickResults.length + quickList.length) : 'Complete'}</span></div>`;
+  const total = quickResults.length + quickList.length;
+  const html = `<div class="quick-progress">${prefs.simpleQuick ? '' : '<strong>Today’s due habits</strong>'}
+    <span>${quickList.length ? (quickResults.length + 1) + ' of ' + total : 'Complete'}</span></div>
+    ${quickProgress(quickResults.length, total)}`;
   if (!quickList.length) {
     const done = quickResults.filter((x) => x === 'done').length;
     const partial = quickResults.filter((x) => x === 'partial').length;
     const skipped = quickResults.filter((x) => x === 'skipped').length;
-    host.innerHTML = html + `<div class="quick-summary"><h3 style="font-size:20px;font-weight:500">Quick Log complete</h3><p class="sub">${done} done · ${partial} partial · ${skipped} skipped</p></div>`;
+    const title = total ? 'Quick Log complete' : 'Nothing due today';
+    const detail = total ? `${done} done · ${partial} partial · ${skipped} skipped`
+      : run && run.start_date > today ? `Your run starts ${esc(fmtDay(run.start_date))}.`
+        : pool.length ? 'You’re all caught up.' : 'Add habits from Today to start checking in.';
+    host.innerHTML = `<div class="quick-summary"><h2 id="quickTitle" tabindex="-1">${title}</h2>
+      <p class="sub">${detail}</p><button type="button" class="btn primary" data-click="showView" data-a="runs">Back to Today</button></div>`;
     return;
   }
   const h = quickList[0];
   const next = quickList[1];
-  host.innerHTML = html + `<div class="quick-stack">${next ? `<div class="quick-card quick-under"><div class="quick-under-name">${esc(next.title)}</div></div>` : ''}
-    <article class="quick-card" id="swipeCard"><div class="swipe-stamp done" id="stampDone">DONE</div>
-    <div class="swipe-stamp skip" id="stampSkip">SKIP</div>
-    <div class="quick-art"><span class="quick-art-label">${esc((h.group_name || '').toUpperCase())} · DUE</span>
-    <div class="quick-art-icon">${svg(groupIconKey(h.group_name), 46)}</div></div>
-    <div class="quick-habit-name">${esc(h.title)}</div>
-    <div class="quick-meta">${esc(recurrenceLabel(h))} · due today</div>
-    <div class="quick-impact">${h.impact_points} impact points</div>
-    <div class="comment-box" id="quickComment" style="display:${quickCommentOpen ? 'block' : 'none'}">
-    <textarea class="field" id="quickNoteText" placeholder="Add a note about this habit today"></textarea></div>
-    </article></div>
-    <div class="quick-actions"><button class="quick-action partial" data-click="recordQuick" data-a="partial"><span>◐</span> Partial</button>
-    <button class="comment-btn" data-click="toggleQuickComment">✎ Comment</button></div>
-    <div class="quick-note">Swipe right to mark done · swipe left to skip. Skipped interval habits stay due until completed.</div>`;
+  // Sync can refresh the current card while the user is typing.
+  const field = $('quickNoteText');
+  const sameCard = field && field.dataset.habit === h.uid && field.dataset.session === session;
+  const draft = sameCard ? field.value : '';
+  const selection = sameCard && document.activeElement === field ? [field.selectionStart, field.selectionEnd] : null;
+  host.innerHTML = html + `<div class="quick-stack">${next ? `<div aria-hidden="true" class="quick-card quick-under">${esc(next.title)}</div>` : ''}
+    <article class="quick-card" id="swipeCard"><div class="swipe-stamp done" id="stampDone" aria-hidden="true">DONE</div>
+    <div class="swipe-stamp skip" id="stampSkip" aria-hidden="true">SKIP</div>
+    <div class="quick-art"><div class="quick-art-icon">${svg(groupIconKey(h.group_name), 48)}</div></div>
+    <div class="quick-details">
+      <span class="quick-group">${esc(h.group_name || 'General')}</span>
+      <h2 id="quickTitle" tabindex="-1" class="quick-habit-name">${esc(h.title)}</h2>
+      <div class="quick-meta">${esc(recurrenceLabel(h))}</div>
+      <div class="quick-impact">${Number(h.impact_points) || 0} impact ${Number(h.impact_points) === 1 ? 'point' : 'points'}</div>
+    </div></article></div>
+    <div class="comment-box" id="quickComment" ${quickCommentOpen ? '' : 'hidden'}>
+      <label for="quickNoteText">Comment for today</label>
+      <textarea class="field" id="quickNoteText" name="quickNote" autocomplete="off" placeholder="Add a note…"></textarea>
+    </div>
+    <div class="quick-actions">
+    <button class="quick-action skip" data-click="recordQuick" data-a="skip" aria-label="Skip ${esc(h.title)}">${svg('minus', 18)} Skip</button>
+    <button class="quick-action done" data-click="recordQuick" data-a="done" aria-label="Mark ${esc(h.title)} done">${svg('check', 18)} Done</button>
+    <button class="quick-action partial" data-click="recordQuick" data-a="partial">${svg('half', 18)} Partial</button>
+    <button class="comment-btn" data-click="toggleQuickComment" aria-controls="quickComment" aria-expanded="${quickCommentOpen}">${svg('write', 18)} ${quickCommentOpen ? 'Hide note' : draft ? 'Edit note' : 'Comment'}</button></div>
+    <div class="quick-note">Swipe left to skip · right to mark done.${h.recurrence_type === 'interval' ? ' Skipped interval habits stay due until completed.' : ''}</div>`;
+  const note = $('quickNoteText');
+  note.dataset.habit = h.uid;
+  note.dataset.session = session;
+  note.value = draft;
+  if (selection) note.setSelectionRange(...selection);
   const card = $('swipeCard');
   card.addEventListener('pointerdown', startQuickDrag);
   card.addEventListener('pointermove', moveQuickDrag);
   card.addEventListener('pointerup', endQuickDrag);
   card.addEventListener('pointercancel', endQuickDrag);
 }
-function setQuickComment(on) { quickCommentOpen = on; renderQuick(); }
+function setQuickComment(on) {
+  quickCommentOpen = on;
+  renderQuick();
+  (on ? $('quickNoteText') : document.querySelector('#quickBody .comment-btn'))?.focus();
+}
 let quickDragging = false, quickStartX = 0, quickDragX = 0;
 function startQuickDrag(e) {
-  if (e.target.closest('button,textarea')) return;
+  if (e.target.closest('button,textarea') || e.button !== 0 || e.isPrimary === false) return;
   quickDragging = true; quickStartX = e.clientX; quickDragX = 0;
   e.currentTarget.classList.add('dragging');
   try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
 }
 function moveQuickDrag(e) {
-  if (!quickDragging) return;
+  if (!quickDragging || e.isPrimary === false) return;
   quickDragX = e.clientX - quickStartX;
   e.currentTarget.style.transform = `translateX(${quickDragX * 0.82}px) rotate(${quickDragX / 18}deg)`;
   $('stampDone').style.opacity = Math.max(0, Math.min(1, quickDragX / 90));
   $('stampSkip').style.opacity = Math.max(0, Math.min(1, -quickDragX / 90));
 }
 function endQuickDrag(e) {
-  if (!quickDragging) return;
+  if (!quickDragging || e.isPrimary === false) return;
   quickDragging = false;
   const card = e.currentTarget;
   card.classList.remove('dragging');
-  if (quickDragX > 95) { card.style.transform = 'translateX(120%) rotate(22deg)'; setTimeout(() => recordQuick('done'), 190); }
-  else if (quickDragX < -95) { card.style.transform = 'translateX(-120%) rotate(-22deg)'; setTimeout(() => recordQuick('skip'), 190); }
-  else { card.style.transform = ''; $('stampDone').style.opacity = 0; $('stampSkip').style.opacity = 0; }
+  if (e.type === 'pointercancel') quickDragX = 0;
+  if (Math.abs(quickDragX) <= 95) {
+    card.style.transform = '';
+    $('stampDone').style.opacity = 0;
+    $('stampSkip').style.opacity = 0;
+    return;
+  }
+  const action = quickDragX > 0 ? 'done' : 'skip';
+  if (prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    recordQuick(action);
+    return;
+  }
+  card.style.transform = action === 'done' ? 'translateX(120%) rotate(22deg)' : 'translateX(-120%) rotate(-22deg)';
+  // A tap can advance the list during the animation. Never apply the swipe to a different habit.
+  const uid = quickList[0]?.uid;
+  const session = quickSession;
+  setTimeout(() => {
+    if (currentView === 'quicklog' && session === quickSession && quickList[0]?.uid === uid) recordQuick(action);
+  }, 190);
 }
 function recordQuick(kind) {
   if (!quickList.length) return;
   const h = quickList[0];
-  if (!unlinkedHabits().some((item) => item.uid === h.uid) && !habitsForRun(activeRun()?.uid).some((item) => item.uid === h.uid)) {
+  const run = activeRun();
+  const inRun = run && run.start_date <= todayLocal() && habitsForRun(run.uid).some((item) => item.uid === h.uid);
+  if (!inRun && !unlinkedHabits().some((item) => item.uid === h.uid)) {
     renderQuick();
     return;
   }
   const state = kind === 'skip' ? 'skipped' : kind;
   const noteEl = $('quickNoteText');
   const note = noteEl && noteEl.value.trim() ? noteEl.value.trim() : null;
-  logCheckIn(h.uid, todayLocal(), state, note);
+  const day = todayLocal();
+  const prev = checkInSnapshot(h.uid, day);
+  logCheckIn(h.uid, day, state, note);
   quickResults.push(state);
   quickLogged.add(h.uid);
   quickCommentOpen = false;
   renderQuick();
+  $('quickTitle')?.focus();
+  toast(`${h.title}: ${CHECK_TOAST[state]}`, () => {
+    restoreCheckIn(h.uid, day, prev);
+    if (quickLogged.delete(h.uid)) quickResults.pop();
+    quickCommentOpen = !!note;
+    renderCurrent();
+    if (currentView !== 'quicklog') renderQuick();
+    else $('quickTitle')?.focus();
+    const noteField = $('quickNoteText');
+    if (note && noteField?.dataset.habit === h.uid) noteField.value = note;
+  });
 }
 
 /* ---------- Analytics / Goals / Trackers ---------- */

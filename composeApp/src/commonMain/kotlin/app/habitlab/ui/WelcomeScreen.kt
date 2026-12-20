@@ -72,6 +72,7 @@ private const val WELCOME_PAGES = 3
 @Composable
 internal fun WelcomeScreen(
     onConnect: () -> Unit,
+    onScanQr: () -> Unit,
     onOffline: () -> Unit,
 ) {
     val pager = rememberPagerState { WELCOME_PAGES }
@@ -96,8 +97,13 @@ internal fun WelcomeScreen(
                         when (page) {
                             0 -> WeightPage(active = pager.currentPage == 0)
                             1 -> FlowPage(active = pager.currentPage == 1)
-                            else -> SyncPage(onConnect = onConnect, onOffline = onOffline)
+                            else -> SyncPage(onConnect = onConnect, onScanQr = onScanQr, onOffline = onOffline)
                         }
+                    }
+                }
+                if (pager.currentPage == 0 && qrScanningAvailable()) {
+                    OutlinedButton(onClick = onScanQr, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                        Text(qrSignInLabel(), color = ink)
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -134,8 +140,8 @@ private fun PageDots(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(count) { index ->
-            val width by animateDpAsState(if (index == current) 22.dp else 8.dp, tween(250))
-            val color by animateColorAsState(if (index == current) green else palette.divider, tween(250))
+            val width by animateDpAsState(if (index == current) 22.dp else 8.dp, motionSpec(tween(250)))
+            val color by animateColorAsState(if (index == current) green else palette.divider, motionSpec(tween(250)))
             Spacer(
                 Modifier
                     .width(width)
@@ -184,7 +190,7 @@ private fun WeightExample(active: Boolean) {
         }
     }
     val earned = if (skipBig) 1 else 4
-    val progress by animateFloatAsState(earned / 5f, tween(700, easing = FastOutSlowInEasing))
+    val progress by animateFloatAsState(earned / 5f, motionSpec(tween(700, easing = FastOutSlowInEasing)))
     Column(
         Modifier
             .fillMaxWidth()
@@ -238,7 +244,7 @@ private fun WeightRow(
     points: Int,
     skipped: Boolean,
 ) {
-    val alpha by animateFloatAsState(if (skipped) 0.4f else 1f, tween(500))
+    val alpha by animateFloatAsState(if (skipped) 0.4f else 1f, motionSpec(tween(500)))
     Row(
         Modifier
             .fillMaxWidth()
@@ -301,7 +307,7 @@ private fun BurnupDemo(active: Boolean) {
         while (true) {
             progress.snapTo(0f)
             delay(300)
-            progress.animateTo(1f, tween(3200, easing = androidx.compose.animation.core.LinearEasing))
+            progress.animateTo(1f, motionSpec(tween(3200, easing = androidx.compose.animation.core.LinearEasing)))
             delay(2000)
         }
     }
@@ -401,9 +407,9 @@ private fun QuickLogDemo(active: Boolean) {
                 drag.snapTo(0f)
                 delay(900)
                 val s = DEMO_STEPS[i]
-                drag.animateTo(if (s.done) 0.45f else -0.45f, tween(700, easing = FastOutSlowInEasing))
+                drag.animateTo(if (s.done) 0.45f else -0.45f, motionSpec(tween(700, easing = FastOutSlowInEasing)))
                 delay(150)
-                drag.animateTo(if (s.done) 1.3f else -1.3f, tween(350))
+                drag.animateTo(if (s.done) 1.3f else -1.3f, motionSpec(tween(350)))
                 if (s.done) earned += s.points
             }
             delay(1500)
@@ -444,7 +450,7 @@ private fun QuickLogDemo(active: Boolean) {
                     .fillMaxWidth()
                     .heightIn(min = 96.dp)
                     .offset(x = travel * drag.value)
-                    .graphicsLayer { rotationZ = drag.value * 10f }
+                    .graphicsLayer { rotationZ = if (reduceMotionPref) 0f else drag.value * 10f }
                     .clip(RoundedCornerShape(18.dp))
                     .background(palette.surfaceAlt)
                     .padding(16.dp),
@@ -483,6 +489,7 @@ private fun QuickLogDemo(active: Boolean) {
 @Composable
 private fun SyncPage(
     onConnect: () -> Unit,
+    onScanQr: () -> Unit,
     onOffline: () -> Unit,
 ) {
     Text(
@@ -503,6 +510,12 @@ private fun SyncPage(
     ) { Text("Connect to a server") }
     Text(
         "Keeps this phone and the browser app in step. You will sign in or create an account.",
+        color = muted,
+        style = MaterialTheme.typography.bodySmall,
+    )
+    OutlinedButton(onClick = onScanQr, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(qrSignInLabel(), color = ink) }
+    Text(
+        "Already signed in on your computer? Open Settings there and choose Show QR code.",
         color = muted,
         style = MaterialTheme.typography.bodySmall,
     )

@@ -1,5 +1,7 @@
 package app.habitlab.ui
 
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,8 +78,16 @@ internal object LinePaths {
     const val BOLT = "M13 2 3 14h9l-1 8 10-12h-9l1-8z"
     const val TARGET = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M6 12a6 6 0 1 0 12 0a6 6 0 1 0-12 0M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0"
     const val TRENDING = "m22 7-8.5 8.5-5-5L2 17M16 7h6v6"
+    const val SLIDERS = "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"
+    const val GEAR =
+        "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
+    const val CLOSE = "M18 6 6 18M6 6l12 12"
+    const val HALF = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 3v18"
     const val SPARKLE = "M12 3l1.9 5.8L20 10.7l-6.1 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9z"
 }
+
+/** [spec] normally; an instant jump when the Reduce motion setting is on. */
+internal fun <T> motionSpec(spec: AnimationSpec<T>): AnimationSpec<T> = if (reduceMotionPref) snap() else spec
 
 private val LINE_PATH_CACHE = HashMap<String, Path>()
 
@@ -99,7 +109,7 @@ private val LINE_PATH_CACHE = HashMap<String, Path>()
 }
 
 /** Visual state of a check-in circle. */
-internal enum class CheckVisual { Todo, Done, Partial, Skipped, Missed }
+internal enum class CheckVisual { Todo, Done, Partial, Skipped, NotLogged }
 
 internal fun checkVisualOf(
     state: String?,
@@ -109,7 +119,7 @@ internal fun checkVisualOf(
         "done" -> CheckVisual.Done
         "partial" -> CheckVisual.Partial
         "skipped" -> CheckVisual.Skipped
-        else -> if (pastDay) CheckVisual.Missed else CheckVisual.Todo
+        else -> if (pastDay) CheckVisual.NotLogged else CheckVisual.Todo
     }
 
 internal fun checkStateLabel(visual: CheckVisual): String =
@@ -118,7 +128,7 @@ internal fun checkStateLabel(visual: CheckVisual): String =
         CheckVisual.Done -> "done"
         CheckVisual.Partial -> "partly done"
         CheckVisual.Skipped -> "skipped"
-        CheckVisual.Missed -> "missed"
+        CheckVisual.NotLogged -> "not logged"
     }
 
 /** 40dp check-in circle inside a 48dp touch target. Tapping cycles the state. */
@@ -144,7 +154,8 @@ internal fun checkStateLabel(visual: CheckVisual): String =
     ) {
         val skipBg = palette.skipBg
         val skipInk = palette.skipInk
-        val error = palette.error
+        // Not logged is a neutral state, never an error: muted dashed ring, no red.
+        val notLogged = palette.muted
         Canvas(Modifier.size(size)) {
             val r = this.size.minDimension / 2f
             val ring = 2.5.dp.toPx()
@@ -160,9 +171,9 @@ internal fun checkStateLabel(visual: CheckVisual): String =
                     drawCircle(skipBg, r)
                     drawLine(skipInk, Offset(r - 6.dp.toPx(), r), Offset(r + 6.dp.toPx(), r), 3.dp.toPx(), cap = StrokeCap.Round)
                 }
-                CheckVisual.Missed -> {
+                CheckVisual.NotLogged -> {
                     drawCircle(
-                        error,
+                        notLogged,
                         r - 1.dp.toPx(),
                         style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
                     )
@@ -237,7 +248,9 @@ internal fun checkStateLabel(visual: CheckVisual): String =
             .clip(CircleShape)
             .background(palette.streakSoft)
             .padding(horizontal = 12.dp)
-            .semantics(mergeDescendants = true) { contentDescription = "Streak: $days ${if (days == 1) "day" else "days"} in a row" },
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Streak: $days ${if (days == 1) "day" else "days"} in a row with progress"
+            },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {

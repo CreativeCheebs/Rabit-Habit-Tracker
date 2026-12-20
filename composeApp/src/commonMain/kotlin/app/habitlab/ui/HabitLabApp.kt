@@ -4,9 +4,12 @@ package app.habitlab.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,9 +19,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,28 +34,34 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.habitlab.db.HabitDatabase
+import app.habitlab.sync.QrSwitchNeedsConfirmation
 import app.habitlab.sync.SYNC_MODE_OFFLINE
 import app.habitlab.sync.SYNC_MODE_SERVER
 import app.habitlab.sync.SignInProblem
@@ -147,20 +158,22 @@ internal fun addIsoDays(
             }
         }
     }
-    return "%04d-%02d-%02d".format(year, month, day)
+    val y = year.toString().padStart(4, '0')
+    val m = month.toString().padStart(2, '0')
+    val d = day.toString().padStart(2, '0')
+    return "$y-$m-$d"
 }
 
 private enum class Destination(
     val title: String,
-    val glyph: String,
 ) {
-    Runs("Today", "◷"),
-    Analytics("Stats", "▥"),
-    QuickLog("Quick Log", "⇆"),
-    Goals("Goals", "◎"),
-    Trackers("Trackers", "⌁"),
-    Share("Share", "⇪"),
-    Settings("Settings", "⚙"),
+    Runs("Today"),
+    Analytics("Stats"),
+    QuickLog("Quick Log"),
+    Goals("Goals"),
+    Trackers("Trackers"),
+    Share("Share"),
+    Settings("Settings"),
 }
 
 private val defaultDestinations =
@@ -202,6 +215,7 @@ fun HabitLabApp(
     today: String,
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    onFirstOfflineUse: () -> Unit = {},
 ) {
     var page by remember { mutableStateOf(Destination.Runs) }
     var screenOrder by remember(database) { mutableStateOf(readScreenOrder(database.pref(PREF_SCREEN_ORDER))) }
@@ -227,6 +241,18 @@ fun HabitLabApp(
     var showFirstStart by remember(database) { mutableStateOf(syncClient.mode() == null) }
     var showSignIn by remember { mutableStateOf(false) }
     var signInError by remember { mutableStateOf<String?>(null) }
+    var showQrLogin by remember { mutableStateOf(false) }
+    var qrError by remember { mutableStateOf<String?>(null) }
+    var signInBusy by remember { mutableStateOf(false) }
+    var qrDestination by remember { mutableStateOf<String?>(null) }
+    var qrFormKey by remember { mutableStateOf(0) }
+
+    fun openQrLogin() {
+        qrFormKey = 0
+        showFirstStart = false
+        qrError = null
+        showQrLogin = true
+    }
 
     fun openSignIn() {
         signInError = null
@@ -236,19 +262,35 @@ fun HabitLabApp(
     val syncScope = rememberCoroutineScope()
     var pendingSwitch by remember { mutableStateOf<Pair<SignInProblem.SwitchNeedsConfirmation, (Boolean) -> Unit>?>(null) }
 
+    fun cancelSwitch() {
+        pendingSwitch = null
+        if (qrDestination != null) {
+            qrDestination = null
+            // The scanned code burnt when it was claimed; the old one can never sign in now.
+            qrFormKey++
+            qrError = "That code was already used. Show a new code on the web app and scan it."
+        }
+    }
+
     fun describeOutcome(outcome: SyncOutcome): String =
         when (outcome) {
             is SyncOutcome.Success -> "Synced · ${outcome.sent} sent · ${outcome.received} received"
             SyncOutcome.NotConfigured -> "Sync is not set up."
             is SyncOutcome.LocalProblem -> outcome.message
             is SyncOutcome.Unreachable -> outcome.message
-            is SyncOutcome.ServerRefused -> outcome.message
+            is SyncOutcome.ServerRefused ->
+                when (outcome.status) {
+                    401 -> "Signed out by the server. Sign in again in Settings."
+                    429 -> "The server asked us to slow down. Will retry shortly."
+                    in 500..599 -> "The server had a problem. Your data is safe on this phone; will retry."
+                    else -> "Sync paused. Your data is safe on this phone; will retry."
+                }
         }
 
     fun doSync() {
-        if (syncing || syncMode != SYNC_MODE_SERVER) return
+        if (syncing || showSignIn || showQrLogin || syncMode != SYNC_MODE_SERVER) return
+        syncing = true
         syncScope.launch {
-            syncing = true
             syncProgress = 0L to null
             val outcome = syncClient.syncOnce { downloaded, total -> syncProgress = downloaded to total }
             syncProgress = null
@@ -264,6 +306,17 @@ fun HabitLabApp(
                 }
             }
         }
+    }
+
+    fun useOffline() {
+        if (syncClient.mode() == null) {
+            onFirstOfflineUse()
+            runsRevision++
+        }
+        syncClient.setMode(SYNC_MODE_OFFLINE)
+        syncMode = SYNC_MODE_OFFLINE
+        showSignIn = false
+        showFirstStart = false
     }
 
     fun noteLocalChange() {
@@ -286,6 +339,8 @@ fun HabitLabApp(
         create: Boolean,
         replaceLocalData: Boolean,
     ) {
+        if (signInBusy || syncing) return
+        signInBusy = true
         syncScope.launch {
             try {
                 syncClient.signIn(url, username, password, create, replaceLocalData)
@@ -300,6 +355,58 @@ fun HabitLabApp(
                 signInError = e.message
             } catch (e: IllegalArgumentException) {
                 signInError = e.message
+            } finally {
+                signInBusy = false
+            }
+        }
+    }
+
+    fun attemptQrSignIn(
+        url: String,
+        code: String,
+        replaceLocalData: Boolean,
+    ) {
+        if (signInBusy || syncing) return
+        qrError = null
+        signInBusy = true
+        syncScope.launch {
+            try {
+                syncClient.signInWithLoginCode(url, code, replaceLocalData)
+                syncMode = SYNC_MODE_SERVER
+                qrError = null
+                showQrLogin = false
+                if (replaceLocalData) runsRevision++
+                doSync()
+            } catch (e: QrSwitchNeedsConfirmation) {
+                // The code is already claimed (and burnt); confirming only stores the verified session.
+                qrDestination = "${e.newAccount} at ${e.newBase}"
+                pendingSwitch =
+                    SignInProblem.SwitchNeedsConfirmation(e.account, e.url) to { replace ->
+                        if (replace) {
+                            qrDestination = null
+                            signInBusy = true
+                            syncScope.launch {
+                                try {
+                                    syncClient.completeQrSignIn(e.newBase, e.newAccount, e.newToken)
+                                    syncMode = SYNC_MODE_SERVER
+                                    qrError = null
+                                    showQrLogin = false
+                                    runsRevision++
+                                    doSync()
+                                } catch (ex: Exception) {
+                                    qrError = ex.message
+                                } finally {
+                                    signInBusy = false
+                                }
+                            }
+                        }
+                    }
+            } catch (e: SignInProblem) {
+                qrError = e.message
+            } catch (e: IllegalArgumentException) {
+                qrError = e.message
+            } finally {
+                signInBusy = false
             }
         }
     }
@@ -317,11 +424,40 @@ fun HabitLabApp(
         stylePref = if (database.pref(PREF_STYLE) == STYLE_WA) STYLE_WA else STYLE_CLASSIC
         hidePointsPref =
             database.pref(PREF_HIDE_POINTS) == "1"
+        reduceMotionPref = database.pref(PREF_REDUCE_MOTION) == "1"
+        simpleQuickLogPref = database.pref(PREF_SIMPLE_QUICK_LOG) == "1"
         0
+    }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val accessibilityManager = LocalAccessibilityManager.current
+    var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    /** One undo at a time: a new log replaces the previous offer, so Undo always matches the last change. */
+    fun offerUndo(
+        message: String,
+        undo: () -> Unit,
+    ) {
+        undoJob?.cancel()
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val timeout = accessibilityManager?.calculateRecommendedTimeoutMillis(5_000, containsText = true, containsControls = true) ?: 5_000
+        undoJob =
+            syncScope.launch {
+                val result =
+                    kotlinx.coroutines.withTimeoutOrNull(timeout) {
+                        snackbarHostState.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Indefinite)
+                    }
+                if (result == SnackbarResult.ActionPerformed) {
+                    undo()
+                    // Undo reverts the row, so every list must reload — including
+                    // Quick Log (its cards key on runsRevision) and the Runs page.
+                    runsRevision++
+                    noteLocalChange()
+                }
+            }
     }
     val canNavigateBack = builderCopy != null || detailHabit != null || manageRuns || pageHistory.isNotEmpty()
     PlatformBackHandler(
-        enabled = canNavigateBack && !showFirstStart && !showSignIn && pendingSwitch == null,
+        enabled = canNavigateBack && !showFirstStart && !showSignIn && !showQrLogin && pendingSwitch == null,
         onProgress = { backProgress = it },
         onBack = {
             when {
@@ -346,7 +482,7 @@ fun HabitLabApp(
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     if (systemDarkState != systemDark) systemDarkState = systemDark
     MaterialTheme(colorScheme = palette.toColorScheme(), typography = appTypography()) {
-        Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
+        Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snackbarHostState) }, bottomBar = {
             if (builderCopy == null && detailHabit == null && !manageRuns) {
                 Column {
                     HorizontalDivider(color = palette.divider)
@@ -416,14 +552,6 @@ fun HabitLabApp(
                             modifier = Modifier.weight(1f).semantics { heading() },
                         )
                     }
-                    if (page == Destination.QuickLog) {
-                        Text(
-                            "~5 min",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = muted,
-                            modifier = Modifier.padding(end = 10.dp),
-                        )
-                    }
                 }
                 if (page == Destination.Runs && syncMode == SYNC_MODE_SERVER) {
                     val progress = syncProgress
@@ -464,6 +592,7 @@ fun HabitLabApp(
                                     builderSource = source
                                     builderCopy = true
                                 },
+                                onUndoable = ::offerUndo,
                             )
                         Destination.QuickLog ->
                             QuickLogScreen(
@@ -479,6 +608,7 @@ fun HabitLabApp(
                                 onBackToRuns = {
                                     page = Destination.Runs
                                 },
+                                onUndoable = ::offerUndo,
                             )
                         Destination.Goals -> GoalsScreen(database, today, onLocalChange = { noteLocalChange() })
                         Destination.Share ->
@@ -533,6 +663,7 @@ fun HabitLabApp(
                                     database.setPref("ui_history_days", it.toString())
                                 },
                                 onConnect = { openSignIn() },
+                                onScanQr = { openQrLogin() },
                                 onSyncNow = { doSync() },
                                 onOffline = {
                                     syncClient.setMode(SYNC_MODE_OFFLINE)
@@ -561,11 +692,16 @@ fun HabitLabApp(
                     Crossfade(
                         targetState = page,
                         modifier = if (peekingPage) peekModifier else Modifier,
+                        animationSpec = if (reduceMotionPref) snap() else tween(220),
                         label = "navigation",
                     ) { destination -> DestinationContent(destination) }
                 }
             }
-            AnimatedVisibility(visible = manageRuns, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(
+                visible = manageRuns,
+                enter = if (reduceMotionPref) EnterTransition.None else fadeIn(),
+                exit = if (reduceMotionPref) ExitTransition.None else fadeOut(),
+            ) {
                 Surface(
                     Modifier.fillMaxSize().padding(padding).then(
                         if (builderCopy ==
@@ -587,14 +723,22 @@ fun HabitLabApp(
                     })
                 }
             }
-            AnimatedVisibility(visible = detailHabit != null, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(
+                visible = detailHabit != null,
+                enter = if (reduceMotionPref) EnterTransition.None else fadeIn(),
+                exit = if (reduceMotionPref) ExitTransition.None else fadeOut(),
+            ) {
                 lastDetail?.let { habit ->
                     Surface(Modifier.fillMaxSize().padding(padding).then(peekModifier), color = MaterialTheme.colorScheme.background) {
                         HabitDetailPage(database, habit, today, onBack = { detailHabit = null }, onChanged = { runsRevision++ })
                     }
                 }
             }
-            AnimatedVisibility(visible = builderCopy != null, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(
+                visible = builderCopy != null,
+                enter = if (reduceMotionPref) EnterTransition.None else fadeIn(),
+                exit = if (reduceMotionPref) ExitTransition.None else fadeOut(),
+            ) {
                 Surface(Modifier.fillMaxSize().padding(padding).then(peekModifier), color = MaterialTheme.colorScheme.background) {
                     RunBuilderPage(
                         database,
@@ -619,11 +763,8 @@ fun HabitLabApp(
             if (showFirstStart) {
                 WelcomeScreen(
                     onConnect = { openSignIn() },
-                    onOffline = {
-                        syncClient.setMode(SYNC_MODE_OFFLINE)
-                        syncMode = SYNC_MODE_OFFLINE
-                        showFirstStart = false
-                    },
+                    onScanQr = { openQrLogin() },
+                    onOffline = { useOffline() },
                 )
             }
             if (showSignIn) {
@@ -631,13 +772,13 @@ fun HabitLabApp(
                     initialUrl = syncClient.serverUrl() ?: "",
                     initialUsername = syncClient.account() ?: "",
                     error = signInError,
+                    busy = signInBusy,
                     onSignIn = { url, username, password, create -> attemptSignIn(url, username, password, create, false) },
-                    onOffline = {
-                        syncClient.setMode(SYNC_MODE_OFFLINE)
-                        syncMode = SYNC_MODE_OFFLINE
+                    onScanQr = {
                         showSignIn = false
-                        showFirstStart = false
+                        openQrLogin()
                     },
+                    onOffline = { useOffline() },
                     onDismiss = {
                         showSignIn = false
                         // Nothing was chosen yet: go back to the welcome instead of leaving the choice unset.
@@ -645,15 +786,31 @@ fun HabitLabApp(
                     },
                 )
             }
+            if (showQrLogin) {
+                QrLoginScreen(
+                    initialUrl = syncClient.serverUrl() ?: "",
+                    error = qrError,
+                    busy = signInBusy,
+                    formKey = qrFormKey,
+                    onClearError = { qrError = null },
+                    onSubmit = { url, code -> attemptQrSignIn(url, code, false) },
+                    onDismiss = {
+                        showQrLogin = false
+                        // Nothing was chosen yet: go back to the welcome instead of leaving the choice unset.
+                        if (syncClient.mode() == null) showFirstStart = true
+                    },
+                )
+            }
             pendingSwitch?.let { (problem, attempt) ->
                 AlertDialog(
-                    onDismissRequest = { pendingSwitch = null },
+                    onDismissRequest = { cancelSwitch() },
                     title = { Text("Switch account?") },
                     text = {
                         Text(
                             "This phone is connected to ${problem.account} at ${problem.url}. " +
-                                "Switching removes that account's habits from this phone " +
-                                "(they stay on that server) and downloads the new account's.",
+                                (qrDestination?.let { "Switch to $it? " } ?: "") +
+                                "Switching removes this account’s data from the phone. Synced habits stay on the server. " +
+                                "Unsynced changes will be lost.",
                         )
                     },
                     confirmButton = {
@@ -662,7 +819,7 @@ fun HabitLabApp(
                             attempt(true)
                         }) { Text("Switch") }
                     },
-                    dismissButton = { TextButton(onClick = { pendingSwitch = null }) { Text("Cancel") } },
+                    dismissButton = { TextButton(onClick = { cancelSwitch() }) { Text("Cancel") } },
                 )
             }
         }
@@ -673,7 +830,9 @@ fun HabitLabApp(
     initialUrl: String,
     initialUsername: String,
     error: String?,
+    busy: Boolean,
     onSignIn: (String, String, String, Boolean) -> Unit,
+    onScanQr: () -> Unit,
     onOffline: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -685,16 +844,22 @@ fun HabitLabApp(
     var creating by remember { mutableStateOf(false) }
     val mismatch = creating && repeat.isNotEmpty() && repeat != password
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(if (creating) "Create an account" else "Connect to sync server") },
         text = {
             val passwordVisual = if (showPassword) VisualTransformation.None else PasswordVisualTransformation()
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = url, onValueChange = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(enabled = !busy, value = url, onValueChange = {
                     url = it
                 }, label = { Text("Server address") }, placeholder = { Text("http://192.168.0.8:8788") }, singleLine = true)
-                OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username") }, singleLine = true)
-                OutlinedTextField(value = password, onValueChange = {
+                OutlinedTextField(
+                    enabled = !busy,
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Username") },
+                    singleLine = true,
+                )
+                OutlinedTextField(enabled = !busy, value = password, onValueChange = {
                     password = it
                 }, label = {
                     Text(if (creating) "Password (8+ characters)" else "Password")
@@ -704,7 +869,7 @@ fun HabitLabApp(
                     }
                 })
                 if (creating) {
-                    OutlinedTextField(value = repeat, onValueChange = {
+                    OutlinedTextField(enabled = !busy, value = repeat, onValueChange = {
                         repeat = it
                     }, label = {
                         Text("Repeat password")
@@ -716,10 +881,11 @@ fun HabitLabApp(
                         }
                     })
                 }
-                TextButton(onClick = {
+                TextButton(enabled = !busy, onClick = {
                     creating = !creating
                     repeat = ""
                 }) { Text(if (creating) "I already have an account" else "New here? Create an account") }
+                TextButton(enabled = !busy, onClick = onScanQr) { Text(qrSignInLabel()) }
                 if (isUnencryptedRemote(
                         url,
                     )
@@ -742,13 +908,14 @@ fun HabitLabApp(
             TextButton(
                 onClick = { onSignIn(url.trim(), username.trim(), password, creating) },
                 enabled =
-                    url.isNotBlank() &&
+                    !busy &&
+                        url.isNotBlank() &&
                         username.isNotBlank() &&
                         password.isNotEmpty() &&
                         (!creating || (repeat == password && password.length >= 8)),
             ) { Text(if (creating) "Create account" else "Connect") }
         },
-        dismissButton = { TextButton(onClick = onOffline) { Text("Use offline") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = onOffline) { Text("Use offline") } },
     )
 }
 
@@ -994,12 +1161,12 @@ private fun saveQuickSwipeAction(
     }
 }
 
-internal fun swipeActionGlyph(action: QuickSwipeAction): String =
+internal fun swipeActionIcon(action: QuickSwipeAction): String =
     when (action) {
-        QuickSwipeAction.Done -> "✓"
-        QuickSwipeAction.Partial -> "◐"
-        QuickSwipeAction.Skipped -> "✕"
-        QuickSwipeAction.Comment -> "✎"
+        QuickSwipeAction.Done -> LinePaths.CHECK
+        QuickSwipeAction.Partial -> LinePaths.HALF
+        QuickSwipeAction.Skipped -> LinePaths.CLOSE
+        QuickSwipeAction.Comment -> LinePaths.PENCIL
     }
 
 internal fun swipeActionLabel(action: QuickSwipeAction): String =
@@ -1022,7 +1189,8 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
     when (action) {
         QuickSwipeAction.Done -> palette.accent
         QuickSwipeAction.Partial -> palette.partial
-        QuickSwipeAction.Skipped -> palette.error
+        // Skipping is a real outcome, not an error: neutral ink, never red.
+        QuickSwipeAction.Skipped -> palette.skipInk
         QuickSwipeAction.Comment -> palette.accent
     }
 
@@ -1049,74 +1217,80 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (positive) Arrangement.Start else Arrangement.End,
         ) {
+            LineIcon(swipeActionIcon(action), swipeActionContent(action), size = 20.dp, strokeWidth = 2.6f)
             Text(
-                "${swipeActionGlyph(action)}  ${swipeActionLabel(action)}",
+                swipeActionLabel(action),
                 color = swipeActionContent(action),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 8.dp),
             )
         }
     }
 }
 
 /** Face of a Quick Log card; the card underneath renders the same face so promotion is seamless. */
-@Composable private fun QuickLogCardFace(
-    h: Habit,
-    hint: String,
-) {
-    Column(Modifier.fillMaxSize()) {
+@Composable private fun QuickLogCardFace(h: Habit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.fillMaxWidth().weight(0.45f).background(Brush.verticalGradient(listOf(palette.accentSoft, palette.accentSoft2))),
+            Modifier.fillMaxWidth().background(palette.hero).padding(vertical = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val center =
-                    androidx.compose.ui.geometry
-                        .Offset(size.width / 2f, size.height / 2f)
-                val maxRadius = size.minDimension * .47f
-                listOf(.55f, .78f, 1f).forEach { ratio ->
-                    drawCircle(
-                        palette.muted.copy(alpha = .28f),
-                        radius = maxRadius * ratio,
-                        center = center,
-                        style = Stroke(width = 1.dp.toPx()),
-                    )
-                }
-            }
-            Text(
-                "${h.group.uppercase()}  ·  DUE",
-                Modifier.align(Alignment.TopStart).padding(start = 17.dp, top = 15.dp),
-                color = green,
-                style = MaterialTheme.typography.labelMedium,
-            )
-            Box(Modifier.size(142.dp).clip(RoundedCornerShape(36.dp)).background(green), contentAlignment = Alignment.Center) {
-                HabitGlyph(h, Modifier.size(56.dp), green, palette.onAccent)
-            }
+            HabitIconTile(h, palette.habitTone(h.color), size = 96.dp, radius = 28.dp)
         }
         Column(
-            Modifier
-                .fillMaxWidth()
-                .weight(0.55f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 23.dp, vertical = 19.dp),
+            Modifier.fillMaxWidth().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("${h.recurrence}  ·  due today", color = muted, style = MaterialTheme.typography.labelMedium)
-            Text(h.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 8.dp))
+            Text(h.group.ifBlank { "General" }, color = green, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
             Text(
-                "${h.iteration}  ·  ${h.recurrence}",
+                h.name,
+                style = MaterialTheme.typography.headlineMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                if (simpleQuickLogPref || h.iteration == "I") h.recurrence else "${h.recurrence}  ·  ${h.iteration}",
                 color = muted,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 5.dp),
+                textAlign = TextAlign.Center,
             )
-            if (!hidePointsPref) {
+            if (!hidePointsPref && !simpleQuickLogPref) {
                 Text(
-                    "${h.points} impact points",
+                    if (h.points == 1) "1 impact point" else "${h.points} impact points",
                     color = green,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 12.dp),
+                    style = MaterialTheme.typography.labelLarge,
                 )
             }
-            Text(hint, color = muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 14.dp))
+        }
+    }
+}
+
+/** The count above names the current habit. The strip fills only after each check-in. */
+@Composable private fun QuickLogProgress(
+    logged: Int,
+    total: Int,
+) {
+    if (total > 24) {
+        LinearProgressIndicator(
+            progress = { logged.toFloat() / total },
+            modifier = Modifier.fillMaxWidth(),
+            color = green,
+            trackColor = palette.track,
+        )
+        return
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(total) { position ->
+            val segment = Modifier.weight(1f).height(8.dp).clip(CircleShape)
+            Spacer(
+                when {
+                    position < logged -> segment.background(green)
+                    position == logged -> segment.border(2.dp, green, CircleShape)
+                    else -> segment.background(palette.track)
+                },
+            )
         }
     }
 }
@@ -1134,7 +1308,12 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
             .align(if (positive) Alignment.TopStart else Alignment.TopEnd)
             .padding(top = 18.dp, start = 18.dp, end = 18.dp)
             .graphicsLayer {
-                rotationZ = if (positive) -12f else 12f
+                rotationZ =
+                    when {
+                        reduceMotionPref -> 0f
+                        positive -> -12f
+                        else -> 12f
+                    }
                 this.alpha = alpha().coerceIn(0f, 1f)
             }.border(3.dp, content, RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1188,6 +1367,7 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
     onLocalChange: () -> Unit = {},
     onStartNextRun: () -> Unit = {},
     onBackToRuns: () -> Unit = {},
+    onUndoable: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
     var index by remember { mutableIntStateOf(0) }
     var comment by remember { mutableStateOf("") }
@@ -1219,7 +1399,6 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
     }
     val pastCommit by remember { derivedStateOf { kotlin.math.abs(offsetX.value) >= commitThresholdPx } }
     LaunchedEffect(pastCommit) { if (pastCommit && !animating) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
-    val hint = "Swipe right for ${swipeRight.key} · left for ${swipeLeft.key}"
     val activeRun =
         remember(database, runsRevision, today) {
             database.activeRuns(today).firstOrNull()
@@ -1265,8 +1444,9 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
     ) {
         val uid = habit.uid()
         val note = comment.takeIf { it.isNotBlank() }
-        if (database.schemaQueries.selectCheckInByUid("$uid:$today").executeAsOneOrNull() == null) {
-            database.schemaQueries.insertCheckIn("$uid:$today", uid, today, state, note)
+        val before = database.checkInSnapshot(uid, today)
+        if (before == null) {
+            database.schemaQueries.insertCheckIn(database.newCheckInUid(uid, today), uid, today, state, note)
         } else {
             database.schemaQueries.updateCheckIn(state, note, uid, today)
         }
@@ -1279,11 +1459,22 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
         comment = ""
         commentOpen = false
         onLocalChange()
+        onUndoable(checkInUndoMessage(habit.name, state)) {
+            database.restoreCheckIn(uid, today, before)
+            when (state) {
+                "done" -> done--
+                "partial" -> partial--
+                "skipped" -> skipped--
+            }
+            // Return to the same card, found by habit so the position stays right.
+            val back = due.indexOfFirst { it.uid() == uid }
+            index = if (back >= 0) back else (index - 1).coerceAtLeast(0)
+        }
     }
 
     fun springBack(velocity: Float) {
-        scope.launch { offsetX.animateTo(0f, spring(dampingRatio = .62f, stiffness = 380f), initialVelocity = velocity) }
-        scope.launch { offsetY.animateTo(0f, spring(dampingRatio = .75f, stiffness = 380f)) }
+        scope.launch { offsetX.animateTo(0f, motionSpec(spring(dampingRatio = .62f, stiffness = 380f)), initialVelocity = velocity) }
+        scope.launch { offsetY.animateTo(0f, motionSpec(spring(dampingRatio = .75f, stiffness = 380f))) }
     }
 
     /** Throws the top card off-screen at the finger's speed, then promotes the card underneath in the same frame. */
@@ -1298,6 +1489,15 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
         if (state == null) {
             commentOpen = true
             springBack(velocity)
+            return
+        }
+        if (reduceMotionPref) {
+            // No fly-out: log at once and show the next card in place.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                offsetX.snapTo(0f)
+                offsetY.snapTo(0f)
+            }
+            record(state, habit)
             return
         }
         animating = true
@@ -1328,7 +1528,7 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
                         "Your ${lastRun.name} has finished. There are no habits due today until you start your next run.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = muted,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        textAlign = TextAlign.Center,
                     )
                     Button(onClick = onStartNextRun, shape = RoundedCornerShape(14.dp)) {
                         Text("Start next run")
@@ -1342,7 +1542,7 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
                         "Start a run to use Quick Log.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = muted,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        textAlign = TextAlign.Center,
                     )
                     Button(onClick = onStartNextRun, shape = RoundedCornerShape(14.dp)) {
                         Text("Build a run")
@@ -1352,154 +1552,227 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
         }
         return
     }
-    if (index >=
-        due.size
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Quick Log complete\n$done done · $partial partial · $skipped skipped", style = MaterialTheme.typography.titleLarge)
+    if (index >= due.size || activeRun.start_date > today) {
+        val detail =
+            when {
+                activeRun.start_date > today -> "Your run starts ${shortDate(activeRun.start_date)}."
+                due.isEmpty() -> "You’re all caught up."
+                simpleQuickLogPref -> "${due.size} of ${due.size} logged"
+                else -> "$done done · $partial partial · $skipped skipped"
+            }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            Text(
+                if (due.isEmpty() || activeRun.start_date > today) "Nothing due today" else "Quick Log complete",
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+            )
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = muted, textAlign = TextAlign.Center)
+            Button(onClick = onBackToRuns) { Text("Back to Today") }
         }
         return
     }
     val h = due[index]
-    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+    val scroll = rememberScrollState()
+    LaunchedEffect(h.uid()) { scroll.scrollTo(0) }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .verticalScroll(scroll)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column {
-                Text("Today’s due habits", style = MaterialTheme.typography.titleMedium)
-                Text("Quick check-in", color = muted, style = MaterialTheme.typography.bodySmall)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                AssistChip(onClick = {}, label = { Text("${index + 1} of ${due.size}") })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!simpleQuickLogPref) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Today’s due habits", style = MaterialTheme.typography.titleMedium)
+                        Text("Quick check-in", color = muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text(
+                    "${index + 1} of ${due.size}",
+                    color = green,
+                    style = if (simpleQuickLogPref) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clearAndSetSemantics { contentDescription = "Habit ${index + 1} of ${due.size}" },
+                )
+                if (simpleQuickLogPref) Spacer(Modifier.weight(1f))
                 IconButton(
                     onClick = { swipeSettingsOpen = true },
                     enabled = !animating,
                     modifier =
-                        Modifier.size(40.dp).semantics {
+                        Modifier.size(48.dp).semantics {
                             contentDescription =
                                 "Swipe actions"
                         },
-                ) { Text("⚙", color = muted) }
+                ) { LineIcon(LinePaths.SLIDERS, muted, size = 22.dp) }
             }
-        }
-        Box(Modifier.fillMaxWidth().weight(1f).onSizeChanged { cardWidthPx = it.width.toFloat() }) {
-            if (index + 1 >= due.size) {
-                SwipeActionBackground(
-                    action = dragAction,
-                    progress = { swipeProgress(offsetX.value, commitThresholdPx) },
-                    positive = dragSide >= 0,
-                )
-            }
-            if (index + 1 < due.size) {
-                // The next card waits underneath and grows to full size as the top card leaves.
+            QuickLogProgress(index, due.size)
+            Box(Modifier.fillMaxWidth().onSizeChanged { cardWidthPx = it.width.toFloat() }) {
+                if (index + 1 >= due.size) {
+                    Box(Modifier.matchParentSize().clearAndSetSemantics {}) {
+                        SwipeActionBackground(
+                            action = dragAction,
+                            progress = { swipeProgress(offsetX.value, commitThresholdPx) },
+                            positive = dragSide >= 0,
+                        )
+                    }
+                }
+                if (index + 1 < due.size) {
+                    // The next card waits underneath and grows to full size as the top card leaves.
+                    Card(
+                        Modifier
+                            .matchParentSize()
+                            .clearAndSetSemantics {}
+                            .zIndex(0f)
+                            .graphicsLayer {
+                                val lift = (kotlin.math.abs(offsetX.value) / (size.width * 0.5f)).coerceIn(0f, 1f)
+                                val scale = 0.94f + 0.06f * lift
+                                scaleX = scale
+                                scaleY = scale
+                                translationY = (1f - lift) * 14.dp.toPx()
+                            },
+                        colors = CardDefaults.cardColors(containerColor = surface),
+                        shape = RoundedCornerShape(26.dp),
+                    ) {
+                        QuickLogCardFace(due[index + 1])
+                    }
+                }
                 Card(
                     Modifier
-                        .fillMaxSize()
-                        .zIndex(0f)
+                        .fillMaxWidth()
+                        .zIndex(1f)
                         .graphicsLayer {
-                            val lift = (kotlin.math.abs(offsetX.value) / (size.width * 0.5f)).coerceIn(0f, 1f)
-                            val scale = 0.94f + 0.06f * lift
-                            scaleX = scale
-                            scaleY = scale
-                            translationY = (1f - lift) * 14.dp.toPx()
-                        },
+                            translationX = offsetX.value
+                            translationY = offsetY.value
+                            rotationZ = if (reduceMotionPref) 0f else offsetX.value / size.width * 14f
+                            transformOrigin = TransformOrigin(0.5f, 1.1f)
+                        }.semantics {
+                            customActions =
+                                listOf(
+                                    CustomAccessibilityAction("Mark done") {
+                                        flyOut(QuickSwipeAction.Done, h, 1)
+                                        true
+                                    },
+                                    CustomAccessibilityAction("Mark partial") {
+                                        flyOut(QuickSwipeAction.Partial, h, -1)
+                                        true
+                                    },
+                                    CustomAccessibilityAction("Mark skipped") {
+                                        flyOut(QuickSwipeAction.Skipped, h, -1)
+                                        true
+                                    },
+                                    CustomAccessibilityAction("Add comment") {
+                                        commentOpen = true
+                                        true
+                                    },
+                                )
+                        }.horizontalSwipe(
+                            key = h.uid(),
+                            canStart = { !animating },
+                            onDrag = { dx, dy ->
+                                val nextX = offsetX.value + dx
+                                val nextY = offsetY.value + dy * 0.4f
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetX.snapTo(nextX) }
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetY.snapTo(nextY) }
+                            },
+                            onRelease = { velocity ->
+                                val direction = swipeReleaseDirection(offsetX.value, velocity, commitThresholdPx, flingPx)
+                                if (direction == 0) {
+                                    springBack(velocity)
+                                } else {
+                                    flyOut(if (direction > 0) swipeRight else swipeLeft, h, direction, velocity)
+                                }
+                            },
+                        ),
                     colors = CardDefaults.cardColors(containerColor = surface),
                     shape = RoundedCornerShape(26.dp),
                 ) {
-                    QuickLogCardFace(due[index + 1], hint)
-                }
-            }
-            Card(
-                Modifier
-                    .fillMaxSize()
-                    .zIndex(1f)
-                    .graphicsLayer {
-                        translationX = offsetX.value
-                        translationY = offsetY.value
-                        rotationZ = offsetX.value / size.width * 14f
-                        transformOrigin = TransformOrigin(0.5f, 1.1f)
-                    }.semantics {
-                        customActions =
-                            listOf(
-                                CustomAccessibilityAction("Mark done") {
-                                    flyOut(QuickSwipeAction.Done, h, 1)
-                                    true
-                                },
-                                CustomAccessibilityAction("Mark partial") {
-                                    flyOut(QuickSwipeAction.Partial, h, -1)
-                                    true
-                                },
-                                CustomAccessibilityAction("Mark skipped") {
-                                    flyOut(QuickSwipeAction.Skipped, h, -1)
-                                    true
-                                },
-                                CustomAccessibilityAction("Add comment") {
-                                    commentOpen = true
-                                    true
-                                },
-                            )
-                    }.horizontalSwipe(
-                        key = h.uid(),
-                        canStart = { !animating },
-                        onDrag = { dx, dy ->
-                            val nextX = offsetX.value + dx
-                            val nextY = offsetY.value + dy * 0.4f
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetX.snapTo(nextX) }
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetY.snapTo(nextY) }
-                        },
-                        onRelease = { velocity ->
-                            val direction = swipeReleaseDirection(offsetX.value, velocity, commitThresholdPx, flingPx)
-                            if (direction == 0) {
-                                springBack(velocity)
-                            } else {
-                                flyOut(if (direction > 0) swipeRight else swipeLeft, h, direction, velocity)
-                            }
-                        },
-                    ),
-                colors = CardDefaults.cardColors(containerColor = surface),
-                shape = RoundedCornerShape(26.dp),
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    QuickLogCardFace(h, hint)
-                    dragAction?.let { action ->
-                        SwipeStamp(action = action, alpha = { (kotlin.math.abs(offsetX.value) - 8f) / 90f }, positive = dragSide >= 0)
+                    Box(Modifier.fillMaxWidth()) {
+                        QuickLogCardFace(h)
+                        dragAction?.let { action ->
+                            SwipeStamp(action = action, alpha = { (kotlin.math.abs(offsetX.value) - 8f) / 90f }, positive = dragSide >= 0)
+                        }
                     }
                 }
             }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalButton(
+                    onClick = { flyOut(QuickSwipeAction.Skipped, h, -1) },
+                    enabled = !animating,
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    LineIcon(LinePaths.MINUS, LocalContentColor.current, size = 18.dp)
+                    Text("Skip", modifier = Modifier.padding(start = 8.dp))
+                }
+                Button(
+                    onClick = { flyOut(QuickSwipeAction.Done, h, 1) },
+                    enabled = !animating,
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    LineIcon(LinePaths.CHECK, LocalContentColor.current, size = 18.dp)
+                    Text("Done", modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = { flyOut(QuickSwipeAction.Partial, h, -1) },
+                    enabled = !animating,
+                    modifier =
+                        Modifier.weight(1f).heightIn(min = 52.dp).semantics {
+                            contentDescription =
+                                "Partial"
+                        },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.warnBg, contentColor = palette.warnInk),
+                ) {
+                    LineIcon(LinePaths.HALF, palette.warnInk, size = 18.dp)
+                    Text("Partial", modifier = Modifier.padding(start = 8.dp))
+                }
+                FilledTonalButton(
+                    onClick = { commentOpen = true },
+                    enabled = !animating,
+                    modifier =
+                        Modifier.weight(1f).heightIn(min = 52.dp).semantics {
+                            contentDescription =
+                                "Comment"
+                        },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = palette.accentSoft2, contentColor = green),
+                ) {
+                    LineIcon(LinePaths.PENCIL, green, size = 18.dp)
+                    Text("Comment", modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+            val leftLabel = if (swipeLeft == QuickSwipeAction.Skipped) "Skip" else swipeActionLabel(swipeLeft)
+            val rightLabel = if (swipeRight == QuickSwipeAction.Skipped) "Skip" else swipeActionLabel(swipeRight)
+            val intervalHint = if (h.recurrence.startsWith("Every ")) " Skipped interval habits stay due until completed." else ""
+            Text(
+                "Swipe left for $leftLabel · right for $rightLabel.$intervalHint",
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                color = muted,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                onClick = { flyOut(QuickSwipeAction.Partial, h, -1) },
-                enabled = !animating,
-                modifier =
-                    Modifier.weight(1f).height(54.dp).semantics {
-                        contentDescription =
-                            "Partial"
-                    },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = palette.partialSoft, contentColor = palette.partial),
-            ) { Text("◐  Partial") }
-            FilledTonalButton(
-                onClick = { commentOpen = true },
-                enabled = !animating,
-                modifier =
-                    Modifier.weight(1f).height(54.dp).semantics {
-                        contentDescription =
-                            "Comment"
-                    },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = palette.accentSoft2, contentColor = green),
-            ) { Text("✎  Comment") }
-        }
-        Text(
-            "Swipe right for ${swipeRight.key} · left for ${swipeLeft.key}. Skipped interval habits stay due until completed.",
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            color = muted,
-            style = MaterialTheme.typography.bodySmall,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
     }
     if (swipeSettingsOpen) {
         SwipeSettingsDialog(
@@ -1601,7 +1874,9 @@ private fun CommentSheet(
     }
 }
 
-@Composable private fun SettingsScreen(
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsScreen(
     database: HabitDatabase,
     syncClient: SyncClient,
     syncMode: String?,
@@ -1619,6 +1894,7 @@ private fun CommentSheet(
     historyDays: Int,
     onHistoryDays: (Int) -> Unit,
     onConnect: () -> Unit,
+    onScanQr: () -> Unit,
     onSyncNow: () -> Unit,
     onOffline: () -> Unit,
     onExportBackup: () -> Unit,
@@ -1631,21 +1907,6 @@ private fun CommentSheet(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(20.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("LOCAL BACKUP", style = MaterialTheme.typography.labelMedium, color = green)
-                Text("Export or restore this phone's complete SQLite database.", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "The backup includes the sync session token. Store the file somewhere private. Restoring replaces this phone's data; it does not change server data or reset the account password.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = muted,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onExportBackup) { Text("Export backup") }
-                    Button(onClick = { confirmImport = true }) { Text("Import backup") }
-                }
-            }
-        }
         Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("SYNC SERVER", style = MaterialTheme.typography.labelMedium, color = green)
@@ -1661,18 +1922,36 @@ private fun CommentSheet(
                     syncStatus?.let { Text(if (syncing) "Syncing…" else it, style = MaterialTheme.typography.labelSmall, color = muted) }
                 } else {
                     Text(
-                        "Connect to your sync server to share runs with your other devices and the web app.",
+                        "Already signed in on the web? Open Settings on your computer and choose Show QR code.",
                         style = MaterialTheme.typography.bodySmall,
                         color = muted,
                     )
                 }
-                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onConnect) { Text(if (connected) "Change server" else "Connect") }
+                OutlinedButton(onClick = onScanQr, enabled = !syncing, modifier = Modifier.fillMaxWidth()) {
+                    Text(qrSignInLabel())
+                }
+                FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onConnect, enabled = !syncing) { Text(if (connected) "Change server" else "Connect") }
                     if (connected) {
                         OutlinedButton(onClick = onSyncNow, enabled = !syncing) { Text("Sync now") }
                     }
                 }
                 if (connected) TextButton(onClick = onOffline) { Text("Switch to offline mode") }
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("LOCAL BACKUP", style = MaterialTheme.typography.labelMedium, color = green)
+                Text("Export or restore this phone's complete SQLite database.", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "The backup includes the sync session token. Store the file somewhere private. Restoring replaces this phone's data; it does not change server data or reset the account password.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onExportBackup) { Text("Export backup") }
+                    Button(onClick = { confirmImport = true }) { Text("Import backup") }
+                }
             }
         }
         Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(20.dp)) {
@@ -1870,6 +2149,30 @@ private fun CommentSheet(
                 }
             }
         }
+        Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("CALM AND FOCUS", style = MaterialTheme.typography.labelMedium, color = green)
+                SettingSwitchRow(
+                    title = "Reduce motion",
+                    note = "Turns off animations.",
+                    checked = reduceMotionPref,
+                    onChange = {
+                        reduceMotionPref = it
+                        database.setPref(PREF_REDUCE_MOTION, if (it) "1" else "0")
+                    },
+                )
+                SettingSwitchRow(
+                    title = "Simple Quick Log",
+                    note = "Quick Log shows only the habit and how far along you are, like \"2 of 5\". No points.",
+                    checked = simpleQuickLogPref,
+                    onChange = {
+                        simpleQuickLogPref = it
+                        database.setPref(PREF_SIMPLE_QUICK_LOG, if (it) "1" else "0")
+                    },
+                )
+            }
+        }
+        AboutCard()
     }
     if (confirmImport) {
         AlertDialog(
@@ -1888,6 +2191,85 @@ private fun CommentSheet(
             },
             dismissButton = { TextButton(onClick = { confirmImport = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable private fun SettingSwitchRow(
+    title: String,
+    note: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(note, style = MaterialTheme.typography.bodySmall, color = muted)
+        }
+        Switch(checked = checked, onCheckedChange = null, modifier = Modifier.padding(start = 12.dp))
+    }
+}
+
+/** App name, version, direction and the owner's open and recent product decisions; details fold away. */
+@Composable private fun AboutCard() {
+    var expanded by remember { mutableStateOf(false) }
+    Card(colors = CardDefaults.cardColors(containerColor = surface), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("ABOUT", style = MaterialTheme.typography.labelMedium, color = green)
+            Text(APP_NAME, style = MaterialTheme.typography.titleSmall)
+            Text("Version $APP_VERSION", style = MaterialTheme.typography.bodySmall, color = muted)
+            Text(APP_DIRECTION, style = MaterialTheme.typography.bodyMedium)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClickLabel = if (expanded) "Hide details" else "Show details") { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("What's new and what's next", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                LineIcon(if (expanded) LinePaths.CHEVRON_DOWN else LinePaths.CHEVRON_RIGHT, muted, size = 16.dp)
+            }
+            if (expanded) {
+                Text(
+                    "What's new",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.semantics { heading() },
+                )
+                CHANGELOG_ENTRIES.forEach { (version, summary) ->
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("$version. ") }
+                            append(summary)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(
+                    "Future roadmap — waiting on the owner's decision",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(top = 6.dp).semantics { heading() },
+                )
+                PENDING_DECISIONS.forEachIndexed { i, (title, summary) ->
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("${i + 1}. $title. ") }
+                            append(summary)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(
+                    "Recently decided",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(top = 6.dp).semantics { heading() },
+                )
+                RECENT_DECISIONS.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = muted) }
+            }
+        }
     }
 }
 

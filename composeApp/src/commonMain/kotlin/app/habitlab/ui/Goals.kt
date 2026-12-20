@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -70,8 +71,7 @@ private val GOAL_TINTS =
                 Text("Progress from each start date. Tap a goal to update it.", style = MaterialTheme.typography.bodySmall, color = muted)
             }
         }
-        items(goals.size) { index ->
-            val goal = goals[index]
+        itemsIndexed(goals, key = { _, goal -> goal.uid }) { index, goal ->
             val tint = GOAL_TINTS[index % GOAL_TINTS.size]()
             val percent = (goal.progress * 100).roundToInt().coerceIn(0, 100)
             Card(
@@ -123,7 +123,10 @@ private val GOAL_TINTS =
                         1.5.dp,
                         palette.divider,
                         RoundedCornerShape(18.dp),
-                    ).clickable { creating = true }
+                    ).clickable(
+                        onClickLabel = "New goal",
+                        role = Role.Button,
+                    ) { creating = true }
                     .padding(18.dp)
                     .semantics { contentDescription = "New goal" },
                 contentAlignment = Alignment.Center,

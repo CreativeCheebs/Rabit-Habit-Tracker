@@ -10,7 +10,31 @@ All notable changes are documented here. Follow Keep a Changelog and Semantic Ve
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-20
+
 - Redesigned the public Rabit website with app previews, connected feature guides and separate setup instructions for offline Android and the self-hosted web app. Existing page addresses and home bookmarks still work.
+
+- Today puts the run summary beside the progress ring and gives the habit list more space on small screens.
+- Android and web Quick Log show the current habit, a progress strip and larger actions. Quick Log is now in the web navigation. Upcoming runs show their start date before logging opens.
+- Web notes stay with the current habit during refreshes. Long names leave Undo reachable, and a quick tap after a swipe no longer logs the next habit.
+
+- Android 1.5.0 (ADHD-friendly "sprints, not streaks"):
+  - Today leads with "X of Y days with progress". The streak now counts every day with any progress (done or partial on something due), so one forgotten habit no longer resets it. The rule's test cases live in `testdata/streak-cases.json` for both Android and web tests.
+  - Undo: every Today check-in (tap, swipe, standalone habits) and every Quick Log entry shows a 5-second "Undo" snackbar that restores the exact previous state, including a cleared check-in, its comment, and the Quick Log card. TalkBack users get a longer timeout.
+  - Past days with nothing logged show a neutral "Not logged" instead of red. Skipped is shown in a neutral colour too; red is kept for real errors.
+  - New Settings: "Reduce motion" (no fly-out, tilt or bounce) and "Simple Quick Log" (shows "2 of 5", no points; off by default).
+  - Quick Log controls use real icons with 48dp touch targets and screen-reader labels.
+  - Settings has an About section with the app version, the ADHD-friendly direction, the owner's pending decisions and recent decisions.
+  - Opt-in phone reminders: one local reminder time per habit, kept on the phone, rescheduled after a restart, with no Google or Firebase push.
+  - Increased Android version code to 15.
+
+- Android has **Scan to sign in** on the first welcome screen, in Settings and in the connection dialog. Show the one-time QR code on the signed-in web app, verify the server address on the phone, then tap Sign in. Manual entry is available if the camera cannot scan.
+- Starter habits are only created when choosing offline setup. Switching accounts discards late responses from the previous session.
+- The sync server container uses a JDK 25 build stage with a persistent data directory outside the container.
+
+## [1.4.1] - 2026-11-23
+
+- Share separates "Run so far" from "Full challenge" completion, with independent switches. Full challenge counts progress through the selected day against the entire run length.
 
 ## [1.4.0] - Redesign
 

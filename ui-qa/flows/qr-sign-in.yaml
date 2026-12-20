@@ -1,0 +1,26 @@
+appId: app.habitlab.qa
+---
+# Fresh QA install only. No registration, sign-in or reset.
+- launchApp:
+    permissions:
+      camera: deny
+- tapOn: Scan to sign in
+- runFlow:
+    when:
+      visible: "Don’t allow|Don't allow|Deny"
+    commands:
+      - tapOn: "Don’t allow|Don't allow|Deny"
+- scrollUntilVisible:
+    element: Enter code manually
+- tapOn: Enter code manually
+- assertVisible: Server address
+- tapOn: Code
+- inputText: invalid
+- hideKeyboard
+- assertVisible: "Enter all 47 characters.*"
+- assertVisible:
+    text: Sign in
+    enabled: false
+- back
+- assertVisible: Scan to sign in
+- assertVisible: Next

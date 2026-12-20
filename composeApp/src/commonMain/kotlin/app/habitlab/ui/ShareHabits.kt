@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -24,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -44,6 +47,8 @@ internal data class ShareSnapshot(
     val habits: List<ShareHabit>,
     val todayPercent: Int,
     val runPercent: Int,
+    val fullRunPercent: Int,
+    val durationDays: Int,
 )
 
 internal data class CompletedRunShare(
@@ -96,6 +101,7 @@ internal fun formatShareText(
     showHabitCompletion: Boolean,
     showToday: Boolean,
     showRun: Boolean,
+    showFullRun: Boolean,
 ): String {
     val month = shareMonths[snapshot.date.substring(5, 7).toInt() - 1]
     val day = snapshot.date.substring(8).toInt()
@@ -109,13 +115,14 @@ internal fun formatShareText(
             }
         lines += "- ${if (showHabitCompletion) mark else ""}${habit.title}"
     }
-    if (showToday || showRun) lines += ""
+    if (showToday || showRun || showFullRun) lines += ""
     if (showToday) lines += "Day: ${snapshot.todayPercent}%"
-    if (showRun) lines += "Whole run: ${snapshot.runPercent}%"
+    if (showRun) lines += "Run so far: ${snapshot.runPercent}%"
+    if (showFullRun) lines += "Full challenge (${snapshot.durationDays} days): ${snapshot.fullRunPercent}%"
     return lines.joinToString("\n")
 }
 
-/** The run percentage uses completed eligible habit-days through today, including only opted-in habits. */
+/** Day completion covers shared habits; both run figures cover every run habit, weighted by impact points. */
 internal fun buildShareSnapshot(
     database: HabitDatabase,
     today: String,
@@ -150,8 +157,10 @@ internal fun buildShareSnapshot(
             .map { ShareHabit(it.name, todayStates[it.uid()]) },
         // Day: the shared habits listed above, weighted by impact points.
         runCompletion(database, habits, today, today).percent,
-        // Whole run: every habit in the run, the same number the Runs screen and browser app show.
+        // Run so far: every habit in the run, matching the Runs screen for the selected day.
         runCompletion(database, runHabits, run.start_date, today).percent,
+        runCompletion(database, runHabits, run.start_date, addIsoDays(run.start_date, days - 1), today).percent,
+        days,
     )
 }
 
@@ -188,12 +197,18 @@ internal fun ShareHabitsPage(
     var showHabits by remember { mutableStateOf(database.pref(PREF_SHARE_HABITS) != "0") }
     var showToday by remember { mutableStateOf(database.pref(PREF_SHARE_TODAY) != "0") }
     var showRun by remember { mutableStateOf(database.pref(PREF_SHARE_RUN) != "0") }
+    var showFullRun by remember { mutableStateOf(database.pref(PREF_SHARE_FULL_RUN) != "0") }
     var copied by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { if (settingsOpen) settingsOpen = false else onBack() }) {
-                Text("←", modifier = Modifier.semantics { contentDescription = "Back" })
+                LineIcon(
+                    LinePaths.BACK,
+                    MaterialTheme.colorScheme.onSurface,
+                    size = 22.dp,
+                    modifier = Modifier.semantics { contentDescription = "Back" },
+                )
             }
             Text(
                 if (settingsOpen) "Share settings" else "Share",
@@ -202,7 +217,12 @@ internal fun ShareHabitsPage(
             )
             if (!settingsOpen) {
                 IconButton(onClick = { settingsOpen = true }) {
-                    Text("⚙", modifier = Modifier.semantics { contentDescription = "Share settings" })
+                    LineIcon(
+                        LinePaths.GEAR,
+                        MaterialTheme.colorScheme.onSurface,
+                        size = 22.dp,
+                        modifier = Modifier.semantics { contentDescription = "Share settings" },
+                    )
                 }
             }
         }
@@ -213,18 +233,30 @@ internal fun ShareHabitsPage(
             if (settingsOpen) {
                 ShareOption("Habit completion", "Show a status symbol beside each habit.", showHabits) {
                     showHabits = it
+                    copied = false
                     database.setPref(PREF_SHARE_HABITS, if (it) "1" else "0")
                 }
-                ShareOption("Today's completion", "Show today's completion percentage.", showToday) {
+                ShareOption("Day completion", "Show completion for the selected day.", showToday) {
                     showToday = it
+                    copied = false
                     database.setPref(PREF_SHARE_TODAY, if (it) "1" else "0")
                 }
-                ShareOption("Whole-run completion", "Show the run's impact completion through the selected day.", showRun) {
+                ShareOption("Run so far", "Compare points earned with points possible through the selected day.", showRun) {
                     showRun = it
+                    copied = false
                     database.setPref(PREF_SHARE_RUN, if (it) "1" else "0")
                 }
+                ShareOption(
+                    "Full challenge",
+                    "Compare points earned through the selected day with the full run's possible points.",
+                    showFullRun,
+                ) {
+                    showFullRun = it
+                    copied = false
+                    database.setPref(PREF_SHARE_FULL_RUN, if (it) "1" else "0")
+                }
                 Text(
-                    "Day % counts the shared habits listed. Whole run % counts every habit in the run, by impact points, and matches the Runs screen.",
+                    "Day % counts shared habits. Both run figures count every run habit by impact points. Resting interval days are excluded.",
                     color = muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -287,12 +319,13 @@ internal fun ShareHabitsPage(
                         }
                     }
                     if (showToday) Text("Day: ${snapshot.todayPercent}%")
-                    if (showRun) Text("Whole run: ${snapshot.runPercent}%")
+                    if (showRun) Text("Run so far: ${snapshot.runPercent}%")
+                    if (showFullRun) Text("Full challenge (${snapshot.durationDays} days): ${snapshot.fullRunPercent}%")
                     Card(colors = CardDefaults.cardColors(containerColor = surface)) {
-                        Text(formatShareText(snapshot, showHabits, showToday, showRun), Modifier.fillMaxWidth().padding(16.dp))
+                        Text(formatShareText(snapshot, showHabits, showToday, showRun, showFullRun), Modifier.fillMaxWidth().padding(16.dp))
                     }
                     Button(onClick = {
-                        clipboard.setText(AnnotatedString(formatShareText(snapshot, showHabits, showToday, showRun)))
+                        clipboard.setText(AnnotatedString(formatShareText(snapshot, showHabits, showToday, showRun, showFullRun)))
                         copied = true
                     }, modifier = Modifier.fillMaxWidth()) { Text(if (copied) "Copied \u2713" else "Copy text") }
                 }
@@ -308,11 +341,14 @@ private fun ShareOption(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(description, color = muted, style = MaterialTheme.typography.bodySmall)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

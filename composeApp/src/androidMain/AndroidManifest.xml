@@ -2,7 +2,23 @@
     <!-- Sync talks to the home-LAN server over plain HTTP; never use this for remote hosts. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- QR sign-in scan only; devices without a camera still install and type the code instead. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Opt-in habit reminders: re-arm alarms after reboot; post the nudge (Android 13+ asks only when a reminder is turned on). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application android:icon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar" android:label="Rabit - Habit and Goals Tracker" android:usesCleartextTraffic="true" android:enableOnBackInvokedCallback="true">
         <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity>
+        <receiver android:name=".ui.ReminderAlarmReceiver" android:exported="false" />
+        <!-- Exported only so the system can deliver these protected broadcasts; it just re-arms saved reminders. -->
+        <receiver android:name=".ui.ReminderRescheduleReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

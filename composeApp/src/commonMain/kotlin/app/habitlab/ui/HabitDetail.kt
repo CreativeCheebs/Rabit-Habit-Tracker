@@ -65,15 +65,30 @@ import kotlin.math.max
             }
         }
 
-    val doneInRun = (0 until elapsed).count { checkIns[addIsoDays(runStart, it)] == "done" }
+    // Same progress rule as Streak.runProgress: done or partial counts; days with
+    // no row or a skipped row neither extend nor break the streak.
+    fun hasProgress(day: String): Boolean {
+        val state = checkIns[day]
+        return state == "done" || state == "partial"
+    }
+
+    fun isOpen(day: String): Boolean {
+        val state = checkIns[day]
+        return state == null || state == "skipped"
+    }
+    val doneInRun = (0 until elapsed).count { hasProgress(addIsoDays(runStart, it)) }
     val completion = doneInRun * 100 / elapsed
     val streak =
         run {
-            // consecutive done days ending today, or yesterday if today is still open
-            var day = if (checkIns[today] == "done") today else addIsoDays(today, -1)
+            // consecutive progress days ending today, or yesterday if today is still open
+            var day = if (hasProgress(today)) today else addIsoDays(today, -1)
             var n = 0
-            while (checkIns[day] == "done") {
-                n++
+            while (day >= runStart) {
+                if (hasProgress(day)) {
+                    n++
+                } else if (!isOpen(day)) {
+                    break
+                }
                 day = addIsoDays(day, -1)
             }
             n
@@ -82,7 +97,7 @@ import kotlin.math.max
     val weeks = (runDays + 6) / 7
     val doneByWeek =
         (0 until weeks).map { w ->
-            (w * 7 until minOf(w * 7 + 7, runDays)).count { checkIns[addIsoDays(runStart, it)] == "done" }
+            (w * 7 until minOf(w * 7 + 7, runDays)).count { hasProgress(addIsoDays(runStart, it)) }
         }
 
     Column(Modifier.fillMaxSize()) {
@@ -130,6 +145,7 @@ import kotlin.math.max
                     })
                 }
             }
+            HabitReminderCard(habit.uid())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatTile("Completion", "$completion%", "of $elapsed run days", Modifier.weight(1f))
                 StatTile("Streak", "$streak", if (streak == 1) "day in a row" else "days in a row", Modifier.weight(1f))

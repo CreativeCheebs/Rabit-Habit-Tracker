@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -49,7 +48,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
@@ -75,10 +73,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.habitlab.db.HabitDatabase
+import app.habitlab.sync.knownStamps
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -143,12 +143,15 @@ internal data class RunCompletion(
  * The single "whole run" formula shared by the Runs card and the Share page:
  * for every day from [fromDate] through [toDate], each habit that is due (or was logged that day)
  * adds its impact points to the possible total, and adds them to the earned total when done.
+ * [checkInsThrough] excludes later logs when calculating a historical share or full-challenge progress.
+ * Future interval rest days are excluded only when established by a known completion.
  */
 internal fun runCompletion(
     database: HabitDatabase,
     habits: List<Habit>,
     fromDate: String,
     toDate: String,
+    checkInsThrough: String = toDate,
 ): RunCompletion {
     if (habits.isEmpty() || toDate < fromDate) return RunCompletion(0, 0)
     val doneDays =
@@ -157,7 +160,7 @@ internal fun runCompletion(
                 database.schemaQueries
                     .selectCheckInsForHabit(habit.uid())
                     .executeAsList()
-                    .filter { it.state == "done" }
+                    .filter { it.state == "done" && it.day <= checkInsThrough }
                     .map { it.day }
                     .toSet()
         }
@@ -169,6 +172,7 @@ internal fun runCompletion(
             database.schemaQueries
                 .selectCheckInsForDay(date)
                 .executeAsList()
+                .filter { it.day <= checkInsThrough }
                 .associate { it.habit_uid to it.state }
         habits.forEach { habit ->
             val logged = states.containsKey(habit.uid())
@@ -225,6 +229,30 @@ internal fun loadStandaloneHabits(database: HabitDatabase): List<Habit> {
         .map { it.toUiHabit(database) }
 }
 
+/**
+ * Fresh uid for a new check-in of [habitUid] on [date]. A deleted uid stays deleted on the
+ * server, so when the plain uid carries a tombstone the new row gets a fresh suffixed uid.
+ * Same `#` scheme as the web app: suffixed uids sort after the plain uid and never collide
+ * with a deleted row.
+ */
+internal fun freshCheckInUid(
+    habitUid: String,
+    date: String,
+): String = "$habitUid:$date#${kotlin.random.Random.nextLong().toULong().toString(36)}"
+
+/** Fresh uid for a new check-in; see [newCheckInUid] for the tombstone rule. */
+internal fun HabitDatabase.newCheckInUid(
+    habitUid: String,
+    date: String,
+): String {
+    val base = "$habitUid:$date"
+    return if (knownStamps("check_in", base)["_deleted"] != null) {
+        freshCheckInUid(habitUid, date)
+    } else {
+        base
+    }
+}
+
 /** Apply one tap of the check-in cycle for [habitUid] on [date]; returns the new state (null = cleared). */
 internal fun HabitDatabase.cycleCheckIn(
     habitUid: String,
@@ -235,9 +263,40 @@ internal fun HabitDatabase.cycleCheckIn(
     when {
         next == null -> if (row != null) schemaQueries.deleteCheckInRow(row.uid)
         row != null -> schemaQueries.updateCheckIn(next, null, habitUid, date)
-        else -> schemaQueries.insertCheckIn("$habitUid:$date", habitUid, date, next, null)
+        else -> schemaQueries.insertCheckIn(newCheckInUid(habitUid, date), habitUid, date, next, null)
     }
     return next
+}
+
+/** The check-in row for [habitUid] on [date] as it is now, for undo; null when there is none. */
+internal fun HabitDatabase.checkInSnapshot(
+    habitUid: String,
+    date: String,
+): app.habitlab.db.Check_in? = schemaQueries.selectCheckInsForDay(date).executeAsList().firstOrNull { it.habit_uid == habitUid }
+
+/**
+ * Undo: put the row for [habitUid] on [date] back as [snapshot] (same state and comment), or remove it.
+ * A row that still exists keeps its uid. A row that was deleted comes back under a fresh uid, because
+ * sync treats a deleted uid as gone for good and other devices would drop it.
+ */
+internal fun HabitDatabase.restoreCheckIn(
+    habitUid: String,
+    date: String,
+    snapshot: app.habitlab.db.Check_in?,
+) {
+    transaction {
+        val current = checkInSnapshot(habitUid, date)
+        if (current != null && current.uid != snapshot?.uid) schemaQueries.deleteCheckInRow(current.uid)
+        if (snapshot != null) {
+            val uid =
+                if (current?.uid == snapshot.uid) {
+                    snapshot.uid
+                } else {
+                    freshCheckInUid(habitUid, date)
+                }
+            schemaQueries.upsertCheckInRow(uid, habitUid, date, snapshot.state, snapshot.comment)
+        }
+    }
 }
 
 private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp)
@@ -254,6 +313,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
     onLocalChange: () -> Unit,
     onStartNextRun: (() -> Unit)? = null,
     onBuildRun: (Int) -> Unit = {},
+    onUndoable: (String, () -> Unit) -> Unit = { _, _ -> },
 ) {
     val latestRun = remember(database, revision) { database.currentRun() }
     val standalone = remember(database, revision) { loadStandaloneHabits(database) }
@@ -271,7 +331,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
                 }
             }
             if (standalone.isNotEmpty()) {
-                item(key = "standalone") { StandaloneSection(database, standalone, today, dense, onOpenHabit, onLocalChange) }
+                item(key = "standalone") { StandaloneSection(database, standalone, today, dense, onOpenHabit, onLocalChange, onUndoable) }
             }
         }
         return
@@ -350,6 +410,14 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
         }
     val todayInRun = today >= runStart && today <= runEnd
     val todaySummary = if (todayInRun) daySummaries[todayOffset] else DaySummary(0, 0, 0)
+    // After the run ends every run day is closed, so count up to the day after the end.
+    val progress =
+        remember(daySummaries, today) {
+            val summaryByDate = daySummaries.indices.associate { addIsoDays(runStart, it) to daySummaries[it] }
+            runProgress(runStart, if (today > runEnd) addIsoDays(runEnd, 1) else today) {
+                summaryByDate[it] ?: DaySummary(0, 0, 0)
+            }
+        }
     val selectedDate = addIsoDays(runStart, selectedOffset)
     val (notDue, due) =
         habits.partition { habit ->
@@ -387,18 +455,23 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
                 PARTIAL -> "partial"
                 else -> "skipped"
             }
-        if (records[date]?.containsKey(habit.uid()) == true) {
+        val before = database.checkInSnapshot(habit.uid(), date)
+        if (before != null) {
             database.schemaQueries.updateCheckIn(dbState, null, habit.uid(), date)
         } else {
-            database.schemaQueries.insertCheckIn("${habit.uid()}:$date", habit.uid(), date, dbState, null)
+            database.schemaQueries.insertCheckIn(database.newCheckInUid(habit.uid(), date), habit.uid(), date, dbState, null)
         }
         onLocalChange()
+        onUndoable(checkInUndoMessage(habit.name, dbState)) { database.restoreCheckIn(habit.uid(), date, before) }
     }
 
     fun cycle(habit: Habit) {
         if (!canLog || selectedOffset >= runDays) return
-        database.cycleCheckIn(habit.uid(), addIsoDays(runStart, selectedOffset))
+        val date = addIsoDays(runStart, selectedOffset)
+        val before = database.checkInSnapshot(habit.uid(), date)
+        val next = database.cycleCheckIn(habit.uid(), date)
         onLocalChange()
+        onUndoable(checkInUndoMessage(habit.name, next)) { database.restoreCheckIn(habit.uid(), date, before) }
     }
 
     @Composable
@@ -408,7 +481,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
         resting: Boolean = false,
     ) {
         val state = records[selectedDate]?.get(habit.uid())
-        // A resting interval habit is not missed on past days.
+        // A resting interval habit is not "not logged" on past days.
         val visual = checkVisualOf(state, !resting && selectedDate < today)
         val dots = (0 until if (dense) 7 else historyDays).map { stateFor(habit, historyStart + it) }
         if (!first) RowDivider()
@@ -438,6 +511,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
                 days = runDays,
                 habitCount = habits.size,
                 today = todaySummary,
+                runProgress = progress,
                 pointsToday = pointsToday,
                 completionPercent = completionPercent,
                 daysLogged = daysLogged,
@@ -533,7 +607,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
             }
         }
         if (standalone.isNotEmpty()) {
-            item(key = "standalone-card") { StandaloneSection(database, standalone, today, dense, onOpenHabit, onLocalChange) }
+            item(key = "standalone-card") { StandaloneSection(database, standalone, today, dense, onOpenHabit, onLocalChange, onUndoable) }
         }
         if (!hidePointsPref) item(key = "points-chart") { PointsPerDayCard(pointsPerRunDay, habits.sumOf { it.points }) }
         if (!hidePointsPref) {
@@ -543,6 +617,8 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
     }
 }
 
+private fun shortPoints(points: Int): String = if (points == 1) "1 pt" else "$points pts"
+
 /** "3× a week · 2 pts", or "Skipped today" for a skipped row; points text follows the hide-points preference. */
 private fun habitMeta(
     habit: Habit,
@@ -551,8 +627,10 @@ private fun habitMeta(
 ): String =
     if (visual == CheckVisual.Skipped) {
         if (isToday) "Skipped today" else "Skipped"
+    } else if (visual == CheckVisual.NotLogged) {
+        "Not logged · " + scheduleLabel(habit.recurrence)
     } else {
-        scheduleLabel(habit.recurrence) + if (hidePointsPref) "" else " · ${habit.points} pts"
+        scheduleLabel(habit.recurrence) + if (hidePointsPref) "" else " · ${shortPoints(habit.points)}"
     }
 
 /** First day after [date] on which an interval habit is due again, as a weekday name. */
@@ -627,7 +705,7 @@ internal fun longDateLabel(date: String): String =
             },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Text(summary, style = MaterialTheme.typography.bodySmall, color = muted)
         }
         GroupCard(content)
@@ -663,6 +741,7 @@ internal fun longDateLabel(date: String): String =
     days: Int,
     habitCount: Int,
     today: DaySummary,
+    runProgress: RunProgress,
     pointsToday: Int,
     completionPercent: Int,
     daysLogged: Int,
@@ -685,13 +764,12 @@ internal fun longDateLabel(date: String): String =
         } else {
             (today.done + today.partial * .5f) / today.due
         }
-    val name = runName.uppercase()
     val eyebrow =
         when {
-            isEnded -> "$name · COMPLETED"
-            isUpcoming -> "$name · STARTS ${shortDate(startDate).uppercase()}"
-            status != "active" -> "$name · STOPPED"
-            else -> "$name · DAY $elapsed OF $days"
+            isEnded -> "$runName · Completed"
+            isUpcoming -> runName
+            status != "active" -> "$runName · Stopped"
+            else -> "$runName · Day $elapsed of $days"
         }
     val headline =
         when {
@@ -699,14 +777,13 @@ internal fun longDateLabel(date: String): String =
             isUpcoming -> "Starts ${shortDate(startDate)}"
             today.due == 0 -> "Rest day — nothing due"
             today.allDone -> "Perfect day!"
-            today.done == 0 -> "Fresh day — let’s go"
-            else -> "Nice pace — ${today.due - today.done} to go"
+            else -> null
         }
     val meta =
         when {
             isEnded -> "$completionPercent% complete · $daysLogged days logged · $habitCount habits"
             isUpcoming -> "$days days · $habitCount habits"
-            else -> (if (hidePointsPref) "" else "+$pointsToday pts today · ") + "$completionPercent% of run so far"
+            else -> (if (hidePointsPref) "" else "+${shortPoints(pointsToday)} today · ") + "$completionPercent% of run so far"
         }
     Column(
         Modifier
@@ -717,7 +794,7 @@ internal fun longDateLabel(date: String): String =
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             ProgressRing(
                 progress = progress,
                 track = lerp(palette.hero, palette.accent, .2f),
@@ -739,8 +816,12 @@ internal fun longDateLabel(date: String): String =
                 Text(if (isEnded) "run" else "done", style = MaterialTheme.typography.labelSmall, color = muted)
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(eyebrow, style = EyebrowStyle, color = palette.accent, maxLines = 2)
-                Text(headline, style = MaterialTheme.typography.titleMedium)
+                Text(eyebrow, style = MaterialTheme.typography.labelMedium, color = palette.accent)
+                val showProgress = !isUpcoming && !(isEnded && runProgress.progressDays == 0)
+                if (showProgress) Text(progressLine(runProgress), style = MaterialTheme.typography.titleLarge)
+                if (headline != null) {
+                    Text(headline, style = if (showProgress) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium)
+                }
                 Text(meta, style = MaterialTheme.typography.bodySmall, color = muted)
             }
         }
@@ -751,6 +832,14 @@ internal fun longDateLabel(date: String): String =
     }
 }
 
+/** "12 of 14 days with progress"; never "0 of N", which would read as a failure. */
+internal fun progressLine(progress: RunProgress): String =
+    when {
+        progress.countedDays == 0 -> "Any step today counts"
+        progress.progressDays == 0 -> "Any step today starts your progress"
+        else -> "${progress.progressDays} of ${progress.countedDays} ${if (progress.countedDays == 1) "day" else "days"} with progress"
+    }
+
 /** One bar per run day: done = accent, partial progress = partial colour, today ringed, future = track. */
 @Composable private fun RunDayBars(
     summaries: List<DaySummary>,
@@ -760,12 +849,12 @@ internal fun longDateLabel(date: String): String =
     val accent = palette.accent
     val partial = palette.partial
     val track = palette.track
-    val kept = summaries.take(pastDays + if (todayIndex >= 0) 1 else 0).count { it.kept }
+    val withProgress = summaries.take(pastDays + if (todayIndex >= 0) 1 else 0).count { it.hasProgress }
     Canvas(
         Modifier
             .fillMaxWidth()
             .height(12.dp)
-            .semantics { contentDescription = "Run days: $kept of ${summaries.size} kept" },
+            .semantics { contentDescription = "Run days: $withProgress of ${summaries.size} with progress" },
     ) {
         val n = summaries.size.coerceAtLeast(1)
         val gap = if (n > 40) 1.dp.toPx() else 3.dp.toPx()
@@ -808,14 +897,20 @@ internal fun longDateLabel(date: String): String =
 ) {
     val weekStart = historyWindowStart(selectedOffset, 7)
     val weeks = (runDays + 6) / 7
+    val selectedDate = addIsoDays(runStart, selectedOffset)
+    val canJumpToToday = selectedDate != today && today == addIsoDays(runStart, todayOffset)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (weeks > 1 || selectedOffset != todayOffset) {
+        if (weeks > 1 || canJumpToToday) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.weight(1f))
-                if (selectedOffset != todayOffset) {
+                Text(
+                    if (selectedDate == today) "Today · ${shortDate(today)}" else shortDate(selectedDate),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                if (canJumpToToday) {
                     Box(
                         Modifier
-                            .heightIn(min = 40.dp)
+                            .heightIn(min = 48.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button, onClickLabel = "Jump to today") { onSelect(todayOffset) }
                             .padding(horizontal = 12.dp),
@@ -862,11 +957,12 @@ internal fun longDateLabel(date: String): String =
                 Column(
                     Modifier
                         .weight(1f)
-                        .aspectRatio(1f)
+                        .heightIn(min = 60.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) ink else surface)
                         .then(if (isToday && !selected) Modifier.border(1.5.dp, palette.accent, RoundedCornerShape(12.dp)) else Modifier)
                         .clickable(role = Role.Tab) { onSelect(offset) }
+                        .padding(vertical = 4.dp)
                         .semantics {
                             contentDescription = "${WEEKDAY_NAMES[isoDayOfWeek(date)]} ${shortDate(date)}${if (isToday) ", today" else ""}"
                             stateDescription = if (selected) "Selected" else "Not selected"
@@ -939,7 +1035,7 @@ internal fun longDateLabel(date: String): String =
                     14.dp,
                     26.dp,
                 ).size(64.dp)
-                .graphicsLayer { rotationZ = -10f }
+                .graphicsLayer { rotationZ = if (reduceMotionPref) 0f else -10f }
                 .clip(RoundedCornerShape(20.dp))
                 .background(yellow.tint),
             contentAlignment = Alignment.Center,
@@ -950,7 +1046,7 @@ internal fun longDateLabel(date: String): String =
                     124.dp,
                     34.dp,
                 ).size(64.dp)
-                .graphicsLayer { rotationZ = 9f }
+                .graphicsLayer { rotationZ = if (reduceMotionPref) 0f else 9f }
                 .clip(RoundedCornerShape(20.dp))
                 .background(purple.tint),
             contentAlignment = Alignment.Center,
@@ -1146,7 +1242,7 @@ private val ROW_SHAPE = RoundedCornerShape(16.dp)
         if (openRow != habit.uid() &&
             offset.value != 0f
         ) {
-            offset.animateTo(0f, spring(dampingRatio = .85f, stiffness = 500f))
+            offset.animateTo(0f, motionSpec(spring(dampingRatio = .85f, stiffness = 500f)))
         }
     }
 
@@ -1154,7 +1250,7 @@ private val ROW_SHAPE = RoundedCornerShape(16.dp)
         target: Float,
         velocity: Float,
     ) {
-        scope.launch { offset.animateTo(target, spring(dampingRatio = .82f, stiffness = 520f), initialVelocity = velocity) }
+        scope.launch { offset.animateTo(target, motionSpec(spring(dampingRatio = .82f, stiffness = 520f)), initialVelocity = velocity) }
     }
 
     fun stateOf(action: QuickSwipeAction) =
@@ -1277,12 +1373,13 @@ private val ROW_SHAPE = RoundedCornerShape(16.dp)
                 habit.name,
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = if (dense) 1 else 2,
-                modifier = Modifier.alpha(if (visual == CheckVisual.Skipped) .55f else 1f),
+                color = if (visual == CheckVisual.Skipped) muted else ink,
+                overflow = TextOverflow.Ellipsis,
             )
             if (dense) {
                 DayDots(dots, selectedDay, 8.dp)
             } else {
-                Text(meta, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1)
+                Text(meta, style = MaterialTheme.typography.bodySmall, color = muted)
                 if (dots.isNotEmpty()) HistoryMarks(dots, selectedDay, tone)
             }
         }
@@ -1362,7 +1459,7 @@ private val ROW_SHAPE = RoundedCornerShape(16.dp)
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(swipeActionGlyph(action), color = swipeActionContent(action), style = MaterialTheme.typography.titleLarge)
+                    LineIcon(swipeActionIcon(action), swipeActionContent(action), size = 22.dp, strokeWidth = 2.6f)
                     Text(
                         swipeActionLabel(action),
                         color = swipeActionContent(action),
@@ -1515,6 +1612,7 @@ private fun StandaloneSection(
     dense: Boolean,
     onOpenHabit: (Habit) -> Unit,
     onLocalChange: () -> Unit,
+    onUndoable: (String, () -> Unit) -> Unit,
 ) {
     if (habits.isEmpty()) return
     val states =
@@ -1538,8 +1636,10 @@ private fun StandaloneSection(
                 selectedDay = -1,
                 checkEnabled = true,
                 onCycle = {
-                    database.cycleCheckIn(habit.uid(), today)
+                    val before = database.checkInSnapshot(habit.uid(), today)
+                    val next = database.cycleCheckIn(habit.uid(), today)
                     onLocalChange()
+                    onUndoable(checkInUndoMessage(habit.name, next)) { database.restoreCheckIn(habit.uid(), today, before) }
                 },
                 modifier =
                     Modifier

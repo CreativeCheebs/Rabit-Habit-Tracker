@@ -268,6 +268,8 @@ internal var accentPref by mutableStateOf("green")
 internal var stylePref by mutableStateOf(STYLE_CLASSIC)
 internal var systemDarkState by mutableStateOf(true)
 internal var hidePointsPref by mutableStateOf(false)
+internal var reduceMotionPref by mutableStateOf(false)
+internal var simpleQuickLogPref by mutableStateOf(false)
 
 internal val palette: Palette by derivedStateOf {
     val dark = themeModePref == "dark" || (themeModePref == "system" && systemDarkState)

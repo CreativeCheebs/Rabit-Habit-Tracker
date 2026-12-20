@@ -42,6 +42,12 @@ jobs:
       - name: Web app parser tests
         if: success() || failure()
         run: node --test ui-qa/yaml-test.mjs
+      - name: Web app streak tests
+        if: success() || failure()
+        run: node --test ui-qa/streak-test.mjs
+      - name: Web app About sync test
+        if: success() || failure()
+        run: node --test ui-qa/about-sync-test.mjs
       - name: Upload test and analysis reports
         if: always()
         uses: actions/upload-artifact@v6
@@ -69,6 +75,8 @@ jobs:
         run: npx --prefix ui-qa playwright install --with-deps chromium
       - name: Public website checks
         run: node ui-qa/public-site-check.mjs
+      - name: Offline ADHD checks
+        run: node ui-qa/offline-adhd-check.mjs
 
   ios-tests:
     name: iOS simulator tests

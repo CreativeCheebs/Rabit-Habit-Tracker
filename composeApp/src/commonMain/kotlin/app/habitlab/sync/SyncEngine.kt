@@ -280,7 +280,7 @@ private fun HabitDatabase.deleteRow(
     }
 }
 
-private fun HabitDatabase.knownStamps(
+internal fun HabitDatabase.knownStamps(
     table: String,
     uid: String,
 ): Map<String, FieldStamp> =

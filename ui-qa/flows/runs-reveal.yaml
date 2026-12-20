@@ -1,11 +1,12 @@
 appId: app.habitlab
 ---
 # Swipe-to-reveal on Runs habit rows. Opens and closes trays only; never taps
-# an action, so no check-in is written. Coordinates target the first two rows
-# of the seeded run on a 360 dp wide phone.
+# an action, so no check-in is written. The tray closes with a quick flick back
+# (there is no close button); coordinates target the first two rows of the
+# seeded run on a 360 dp wide phone.
 - launchApp
 - tapOn:
-    text: Runs
+    text: Today
 - assertVisible: Focused work block
 # Drag that starts on the day squares (they used to swallow the swipe).
 - swipe:
@@ -15,7 +16,10 @@ appId: app.habitlab
 - assertVisible: Done
 - takeScreenshot:
     path: runs-reveal-right
-- tapOn: Close actions
+- swipe:
+    start: 65%, 53%
+    end: 40%, 53%
+    duration: 60
 - assertNotVisible: Done
 # Short quick flick from the title line opens the opposite tray.
 - swipe:
@@ -25,5 +29,8 @@ appId: app.habitlab
 - assertVisible: Skipped
 - takeScreenshot:
     path: runs-reveal-left
-- tapOn: Close actions
+- swipe:
+    start: 55%, 61%
+    end: 75%, 61%
+    duration: 60
 - assertNotVisible: Skipped

@@ -201,7 +201,16 @@ internal fun HabitSheet(
                             color = muted,
                         )
                     }
-                    Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val scheduleSummary =
+                        if (interval) {
+                            if (count == 1) "Due every day." else "Due every $count days."
+                        } else {
+                            "Do it on any $count ${if (count == 1) "day" else "days"} each week."
+                        }
+                    Row(
+                        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = scheduleSummary },
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         DAY_LETTERS.forEachIndexed { i, d ->
                             val hit = if (interval) i % count == 0 else i < count
                             Box(
@@ -209,7 +218,8 @@ internal fun HabitSheet(
                                     .weight(1f)
                                     .height(28.dp)
                                     .clip(RoundedCornerShape(9.dp))
-                                    .background(if (hit) tone.solid else palette.surfaceAlt),
+                                    .background(if (hit) tone.solid else palette.surfaceAlt)
+                                    .clearAndSetSemantics {},
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(

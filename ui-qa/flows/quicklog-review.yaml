@@ -2,8 +2,8 @@ appId: app.habitlab
 ---
 - launchApp
 - tapOn:
-    text: Runs
-- assertVisible: Habits
+    text: Today
+- assertVisible: Today
 - takeScreenshot:
     path: runs-screen
 - tapOn:

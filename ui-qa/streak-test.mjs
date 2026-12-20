@@ -1,34 +1,36 @@
-// Streak rule used by the browser app: node --test ui-qa/streak-test.mjs
+// Progress and streak rules used by the browser app: node --test ui-qa/streak-test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { streakLength, shiftIso } from '../sync-server/src/main/resources/webapp/streak.js';
+import { readFileSync } from 'node:fs';
+import { streakLength, progressCounts, hasProgress, shiftIso } from '../sync-server/src/main/resources/webapp/streak.js';
 
-const today = '2026-11-20';
+const shared = JSON.parse(readFileSync(new URL('../testdata/streak-cases.json', import.meta.url), 'utf8'));
 const statuses = (map) => (day) => map[day] || null;
 
-test('counts consecutive complete days ending today', () => {
-  const s = { '2026-11-20': { due: 2, complete: true }, '2026-11-19': { due: 3, complete: true }, '2026-11-18': { due: 1, complete: false } };
-  assert.equal(streakLength(today, '2026-11-01', statuses(s)), 2);
+for (const c of shared.cases) {
+  test(`shared case: ${c.name}`, () => {
+    const statusOn = statuses(c.days);
+    assert.equal(streakLength(c.today, c.firstDay, statusOn), c.expectStreak, 'streak');
+    const counts = progressCounts(c.today, c.firstDay, statusOn);
+    assert.equal(counts.progressDays, c.expectProgressDays, 'progressDays');
+    assert.equal(counts.countedDays, c.expectCountedDays, 'countedDays');
+  });
+}
+
+test('shared cases file is not empty', () => {
+  assert.ok(shared.cases.length >= 8);
 });
 
-test('an open today does not break the streak that ended yesterday', () => {
-  const s = { '2026-11-20': { due: 2, complete: false }, '2026-11-19': { due: 3, complete: true }, '2026-11-18': { due: 1, complete: true } };
-  assert.equal(streakLength(today, '2026-11-01', statuses(s)), 2);
-});
-
-test('days with nothing due neither break nor extend the streak', () => {
-  const s = { '2026-11-20': { due: 1, complete: true }, '2026-11-19': { due: 0, complete: false }, '2026-11-17': { due: 2, complete: true }, '2026-11-16': { due: 2, complete: false } };
-  assert.equal(streakLength(today, '2026-11-01', statuses(s)), 2);
-});
-
-test('an incomplete past day ends the streak', () => {
-  const s = { '2026-11-20': { due: 1, complete: true }, '2026-11-19': { due: 1, complete: false }, '2026-11-18': { due: 1, complete: true } };
-  assert.equal(streakLength(today, '2026-11-01', statuses(s)), 1);
+test('hasProgress needs something due and something done or partial', () => {
+  assert.equal(hasProgress({ due: 2, done: 0, partial: 1 }), true);
+  assert.equal(hasProgress({ due: 2, done: 0, partial: 0 }), false);
+  assert.equal(hasProgress({ due: 0, done: 0, partial: 0 }), false);
+  assert.equal(hasProgress(null), false);
 });
 
 test('stops at the floor and returns 0 without data', () => {
-  assert.equal(streakLength(today, '2026-11-15', () => ({ due: 1, complete: true })), 6);
-  assert.equal(streakLength(today, '2026-11-01', () => null), 0);
+  assert.equal(streakLength('2026-11-20', '2026-11-15', () => ({ due: 1, done: 1, partial: 0 })), 6);
+  assert.equal(streakLength('2026-11-20', '2026-11-01', () => null), 0);
 });
 
 test('shiftIso crosses month and year boundaries', () => {

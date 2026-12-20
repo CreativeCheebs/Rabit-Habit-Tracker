@@ -2,6 +2,18 @@ package app.habitlab.ui
 
 import app.habitlab.db.HabitDatabase
 
+/** Snackbar text after a check-in changes; short and neutral. */
+internal fun checkInUndoMessage(
+    habitName: String,
+    state: String?,
+): String =
+    when (state) {
+        "done" -> "$habitName: done"
+        "partial" -> "$habitName: partly done"
+        "skipped" -> "$habitName: skipped"
+        else -> "$habitName: cleared"
+    }
+
 /** Tap-to-cycle check-in: not done → done → partial → skipped → not done. Null means "no check-in row". */
 internal fun nextCheckInState(current: String?): String? =
     when (current) {
@@ -19,12 +31,53 @@ internal data class DaySummary(
 ) {
     val isEmpty: Boolean get() = due == 0
 
-    /** Every due habit was done or partly done. */
-    val kept: Boolean get() = due > 0 && done + partial == due
+    /** Something due was done or partly done; this is what keeps the streak going. */
+    val hasProgress: Boolean get() = due > 0 && done + partial > 0
 
     val allDone: Boolean get() = due > 0 && done == due
 
     val anyProgress: Boolean get() = done + partial > 0
+}
+
+/** Run-level progress: days with any progress, out of the days that count so far. */
+internal data class RunProgress(
+    val streak: Int,
+    val progressDays: Int,
+    val countedDays: Int,
+)
+
+/**
+ * Shared progress rule (see testdata/streak-cases.json). Streak: consecutive days with progress ending today,
+ * or ending yesterday while today has no progress yet; days with nothing due neither break nor extend it.
+ * progressDays: days from [firstDay] to [today] with progress. countedDays: days in that range with something
+ * due, except that today counts only once it has progress (today is still open). Nothing before [firstDay] counts.
+ */
+internal fun runProgress(
+    firstDay: String,
+    today: String,
+    summaryOf: (String) -> DaySummary,
+): RunProgress {
+    if (today < firstDay) return RunProgress(0, 0, 0)
+    var progressDays = 0
+    var countedDays = 0
+    var date = firstDay
+    while (date <= today) {
+        val summary = summaryOf(date)
+        if (summary.hasProgress) progressDays++
+        if (if (date == today) summary.hasProgress else !summary.isEmpty) countedDays++
+        date = addIsoDays(date, 1)
+    }
+    var streak = 0
+    date = if (summaryOf(today).hasProgress) today else addIsoDays(today, -1)
+    while (date >= firstDay) {
+        val summary = summaryOf(date)
+        if (!summary.isEmpty) {
+            if (!summary.hasProgress) break
+            streak++
+        }
+        date = addIsoDays(date, -1)
+    }
+    return RunProgress(streak, progressDays, countedDays)
 }
 
 /**
@@ -61,30 +114,16 @@ internal fun doneDaysOf(records: Map<String, Map<String, String>>): Map<String, 
     return result
 }
 
-/**
- * Consecutive kept days ending today, or yesterday while today is still open. Days with nothing due are
- * skipped over: they neither break nor extend the streak. Counting never goes before [firstDay].
- */
+/** Consecutive days with any progress, using [runProgress]'s rule over these habits' check-ins. */
 internal fun currentStreak(
     habits: List<Pair<String, String>>,
     records: Map<String, Map<String, String>>,
     firstDay: String,
     today: String,
 ): Int {
-    if (habits.isEmpty() || today < firstDay) return 0
+    if (habits.isEmpty()) return 0
     val doneDays = doneDaysOf(records)
-    var streak = 0
-    var date = today
-    if (!daySummary(habits, today, records, doneDays).kept) date = addIsoDays(today, -1)
-    while (date >= firstDay) {
-        val summary = daySummary(habits, date, records, doneDays)
-        if (!summary.isEmpty) {
-            if (!summary.kept) break
-            streak++
-        }
-        date = addIsoDays(date, -1)
-    }
-    return streak
+    return runProgress(firstDay, today) { daySummary(habits, it, records, doneDays) }.streak
 }
 
 /** Streak of the current run's habits, counted from the run start up to today (or the run's last day). */

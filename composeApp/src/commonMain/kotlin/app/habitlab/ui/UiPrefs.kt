@@ -8,6 +8,8 @@ internal const val PREF_THEME_MODE = "ui_theme_mode"
 internal const val PREF_ACCENT = "ui_accent"
 internal const val PREF_STYLE = "ui_style"
 internal const val PREF_HIDE_POINTS = "ui_hide_points"
+internal const val PREF_REDUCE_MOTION = "ui_reduce_motion"
+internal const val PREF_SIMPLE_QUICK_LOG = "ui_simple_quick_log"
 internal const val PREF_CURRENT_RUN = "ui_current_run"
 internal const val PREF_SCREEN_ORDER = "ui_screen_order"
 internal const val PREF_HIDDEN_SCREENS = "ui_hidden_screens"
@@ -16,6 +18,7 @@ private const val SHARE_PREFIX = "habit_share:"
 internal const val PREF_SHARE_HABITS = "ui_share_habit_completion"
 internal const val PREF_SHARE_TODAY = "ui_share_today_completion"
 internal const val PREF_SHARE_RUN = "ui_share_run_completion"
+internal const val PREF_SHARE_FULL_RUN = "ui_share_full_run_completion"
 
 internal fun HabitDatabase.pref(key: String): String? = schemaQueries.selectMetaValue(key).executeAsOneOrNull()
 
