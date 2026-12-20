@@ -41,7 +41,10 @@ kotlin {
             implementation("com.google.zxing:core:3.4.1")
             implementation("com.journeyapps:zxing-android-embedded:4.3.0")
         }
-        iosMain.dependencies { implementation(libs.sqldelight.native.driver) }
+        iosMain.dependencies {
+            implementation(libs.sqldelight.native.driver)
+            implementation(libs.ktor.client.darwin)
+        }
         jvmMain.dependencies {
             implementation(libs.sqldelight.sqlite.driver)
             implementation(libs.ktor.client.okhttp)
