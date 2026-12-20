@@ -169,3 +169,30 @@ class SignInAttemptLimiter(
 object SignInLimiter {
     val instance = SignInAttemptLimiter()
 }
+
+/**
+ * Bounds how often one account may call /api/sync in a sliding window. Keyed by account (not
+ * client address), so it stays correct behind a reverse proxy. Normal clients sync at most a
+ * few times a minute; the allowance is deliberately generous to never throttle real use.
+ */
+object SyncLimiter {
+    private val attempts = HashMap<String, ArrayDeque<Long>>()
+    private const val WINDOW_MS = 10 * 60 * 1000L
+    private const val MAX_ATTEMPTS = 240
+
+    @Synchronized fun allow(account: String, now: Long = System.currentTimeMillis()): Boolean {
+        val queue = attempts.getOrPut(account) { ArrayDeque() }
+        while (queue.isNotEmpty() && now - queue.first() > WINDOW_MS) queue.removeFirst()
+        if (queue.size >= MAX_ATTEMPTS) return false
+        queue.addLast(now)
+        return true
+    }
+
+    @Synchronized fun resetForTests() = attempts.clear()
+}
+
+/** Incoming stamp clocks more than this far ahead of the server are treated as clock skew, not the future. */
+internal const val MAX_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000L
+
+/** Clamps an incoming Lamport-style stamp clock so a wrong-date device cannot win every conflict until real time catches up. */
+internal fun clampStampClock(incoming: Long, nowMs: Long = System.currentTimeMillis()): Long = minOf(incoming, nowMs + MAX_CLOCK_SKEW_MS)

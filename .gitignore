@@ -18,5 +18,7 @@ private_instrucion.md
 .env
 .env.*
 !.env.example
+new_password
+upload_token
 .VSCodeCounter/
 .vscode/settings.json

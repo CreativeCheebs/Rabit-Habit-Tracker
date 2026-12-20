@@ -23,6 +23,8 @@ import java.io.File
 @Serializable data class SignInRequest(val username: String, val password: String)
 @Serializable data class SignInResponse(val account: String, val accessToken: String)
 @Serializable data class CreateApiTokenRequest(val name: String)
+@Serializable data class CreatedLoginCodeResponse(val code: String, val expiresAt: Long)
+@Serializable data class ClaimLoginCodeRequest(val code: String)
 @Serializable data class ApiTokenResponse(val id: String, val name: String, val createdAt: Long, val expiresAt: Long)
 @Serializable data class CreatedApiTokenResponse(val token: String, val info: ApiTokenResponse)
 
@@ -85,6 +87,8 @@ private fun io.ktor.server.application.ApplicationCall.loginAccount(): String? {
 }
 
 private fun tokenStore() = ApiTokenStore(File(System.getenv("HABITLAB_SYNC_DATA") ?: "data"))
+
+private fun loginCodeStore() = LoginCodeStore(File(System.getenv("HABITLAB_SYNC_DATA") ?: "data"))
 
 fun main() {
     requireSyncSecret()
@@ -172,6 +176,39 @@ private fun Application.syncModule() {
             if (!tokenStore().revoke(account, id)) { call.respond(io.ktor.http.HttpStatusCode.NotFound, mapOf("error" to "Token not found")); return@delete }
             call.respond(mapOf("revoked" to true))
         }
+        post("/api/login-code") {
+            val account = call.loginAccount() ?: run { call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "Sign in required")); return@post }
+            try {
+                val created = loginCodeStore().create(account)
+                call.respond(io.ktor.http.HttpStatusCode.Created, CreatedLoginCodeResponse(created.code, created.expiresAt))
+            } catch (e: TooManyLoginCodesException) {
+                call.respond(io.ktor.http.HttpStatusCode.TooManyRequests, mapOf("error" to (e.message ?: "Too many login codes")))
+            } catch (_: Exception) {
+                call.respond(io.ktor.http.HttpStatusCode.InternalServerError, mapOf("error" to "Could not create a login code"))
+            }
+        }
+        post("/api/login-code/claim") {
+            val client = call.request.local.remoteAddress
+            // Keyed per client address: one device guessing cannot lock out the whole server.
+            val claimKey = "qr-claim:$client"
+            if (SignInLimiter.instance.blocked(client, claimKey)) {
+                call.response.header("Retry-After", "600")
+                call.respond(io.ktor.http.HttpStatusCode.TooManyRequests, mapOf("error" to "Too many failed attempts. Try again in a few minutes.")); return@post
+            }
+            val request =
+                try {
+                    call.receive<ClaimLoginCodeRequest>()
+                } catch (_: Exception) {
+                    call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "Invalid login code")); return@post
+                }
+            val account = loginCodeStore().claim(request.code.trim())
+            if (account == null || !Accounts.exists(account)) {
+                SignInLimiter.instance.failure(client, claimKey)
+                call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "That QR code has expired or was already used. Show a new one and try again.")); return@post
+            }
+            SignInLimiter.instance.success(claimKey)
+            call.respond(SignInResponse(account, bearerFor(requireSyncSecret(), account)))
+        }
         get("/api/integration/{table}") {
             val bearer = call.request.headers["Authorization"]?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")
             val account = bearer?.let { tokenStore().accountFor(it) }
@@ -204,9 +241,18 @@ private fun Application.syncModule() {
             if (account == null || !Accounts.exists(account) || bearer == null || expectedToken == null || !java.security.MessageDigest.isEqual(expectedToken.toByteArray(), bearer.toByteArray())) {
                 call.respond(io.ktor.http.HttpStatusCode.Unauthorized, mapOf("error" to "Sign in required")); return@post
             }
+            // Per-account throttle (survives reverse proxies) plus a body cap: one bearer
+            // must not be able to bloat every device's database in a single request.
+            if (!SyncLimiter.allow(checkNotNull(account))) {
+                call.response.header("Retry-After", "600")
+                call.respond(io.ktor.http.HttpStatusCode.TooManyRequests, mapOf("error" to "Too many syncs. Try again in a few minutes.")); return@post
+            }
             val req = call.receive<SyncRequest>()
             if (!req.device.matches(Regex("[a-fA-F0-9-]{8,64}")) || req.token < 0 || req.changes.size > 10000) {
                 call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "Invalid sync request")); return@post
+            }
+            if (wireJson.encodeToString(SyncRequest.serializer(), req).length > 8 * 1024 * 1024) {
+                call.respond(io.ktor.http.HttpStatusCode.PayloadTooLarge, mapOf("error" to "Sync request is too large")); return@post
             }
             if (!req.changes.all(::isSafeSyncRow)) {
                 call.respond(io.ktor.http.HttpStatusCode.BadRequest, mapOf("error" to "Invalid sync request")); return@post
@@ -226,6 +272,7 @@ private fun Application.syncModule() {
                     db.prepareStatement("SELECT clock, device, value_json FROM sync_field WHERE table_name=? AND uid=? AND field_name=?").use { get ->
                       db.prepareStatement("INSERT INTO sync_field(table_name,uid,field_name,value_json,clock,device,seq) VALUES (?,?,?,?,?,?,?) ON CONFLICT(table_name,uid,field_name) DO UPDATE SET value_json=excluded.value_json,clock=excluded.clock,device=excluded.device,seq=excluded.seq").use { save ->
                         val increment = db.prepareStatement("UPDATE sync_counter SET seq=seq+1 WHERE id=1")
+                        val nowMs = System.currentTimeMillis()
                         req.changes.forEach { row ->
                             if (row.t !in setOf("habit", "run", "run_habit", "check_in", "goal", "tracker", "tracker_entry")) throw IllegalArgumentException("Unknown table ${row.t}")
                             val fields = row.v.entries.associate { it.key to it.value.toString() }.toMutableMap()
@@ -233,18 +280,21 @@ private fun Application.syncModule() {
                             val names = (fields.keys + row.s.keys).toSet()
                             names.forEach { field ->
                                 val stamp = row.s[field] ?: row.s["_row"] ?: return@forEach
+                                // A wrong-date device must not win every conflict until real time
+                                // catches up: compare and store the skewed clock clamped to now.
+                                val clock = clampStampClock(stamp.c, nowMs)
                                 val incomingValue = fields[field]
                                 get.setString(1,row.t); get.setString(2,row.u); get.setString(3,field)
                                 val wins = get.executeQuery().use { rs ->
                                     if (!rs.next()) true else {
                                         val oldClock=rs.getLong(1); val oldDevice=rs.getString(2); val oldValue=rs.getString(3) ?: ""
-                                        stamp.c > oldClock || (stamp.c == oldClock && (stamp.d > oldDevice || (stamp.d == oldDevice && (incomingValue ?: "") > oldValue)))
+                                        clock > oldClock || (clock == oldClock && (stamp.d > oldDevice || (stamp.d == oldDevice && (incomingValue ?: "") > oldValue)))
                                     }
                                 }
                                 if (wins) {
                                     increment.executeUpdate()
                                     val seq=db.createStatement().use { st -> st.executeQuery("SELECT seq FROM sync_counter WHERE id=1").use { rs -> rs.next(); rs.getLong(1) } }
-                                    save.setString(1,row.t); save.setString(2,row.u); save.setString(3,field); save.setString(4,incomingValue); save.setLong(5,stamp.c); save.setString(6,stamp.d); save.setLong(7,seq); save.addBatch()
+                                    save.setString(1,row.t); save.setString(2,row.u); save.setString(3,field); save.setString(4,incomingValue); save.setLong(5,clock); save.setString(6,stamp.d); save.setLong(7,seq); save.addBatch()
                                 }
                             }
                         }

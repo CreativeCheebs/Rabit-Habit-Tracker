@@ -1,4 +1,5 @@
-FROM eclipse-temurin:17-jdk-jammy AS build
+# JDK 25 satisfies the project's jvmToolchain(25); the code itself targets JVM 17 bytecode (see build.gradle.kts).
+FROM eclipse-temurin:25-jdk-jammy AS build
 WORKDIR /workspace
 COPY gradle ./gradle
 COPY gradlew build.gradle.kts settings.gradle.kts ./

@@ -86,6 +86,20 @@ sealed class SignInProblem(
     ) : SignInProblem("This phone is connected to $account at $url. Switching replaces its habits with the new account's.")
 }
 
+/** A claimed QR session that still needs the user's switch confirmation before it replaces this phone's data. */
+class QrSwitchNeedsConfirmation(
+    val account: String,
+    val url: String,
+    val newBase: String,
+    val newAccount: String,
+    val newToken: String,
+) : SignInProblem("This phone is connected to $account at $url. Switching replaces its habits with the new account's.")
+
+private val QrLoginCodeFormat = Regex("hlq_[A-Za-z0-9_-]{43}")
+
+/** True for a single-use QR login code minted by the signed-in desktop web app. */
+internal fun isValidQrLoginCode(code: String): Boolean = code.trim().matches(QrLoginCodeFormat)
+
 /**
  * Device side of the guide's one-call sync: export own changes, POST them,
  * apply the answer, then advance token and pushed only on success so a failed
@@ -123,9 +137,77 @@ class SyncClient(
             JsonObject(
                 mapOf("username" to JsonPrimitive(username), "password" to JsonPrimitive(password)),
             )
+        val (account, token) =
+            postSession(
+                path = "$base/api/${if (create) "register" else "sign-in"}",
+                base = base,
+                body = body,
+                unauthorized = { SignInProblem.Rejected() },
+                refuseWithDetail = create,
+            )
+        storeSession(base, account, token, switching, previousUrl, previousAccount)
+        return account
+    }
+
+    /**
+     * Signs in with a single-use QR login code shown on the signed-in desktop
+     * web app. The code burns on first use and expires after 5 minutes.
+     */
+    suspend fun signInWithLoginCode(
+        url: String,
+        code: String,
+        replaceLocalData: Boolean = false,
+    ): String {
+        val base = url.trim().trimEnd('/')
+        require(base.startsWith("http://") || base.startsWith("https://")) {
+            "The server address must start with http:// or https://."
+        }
+        val trimmed = code.trim()
+        require(isValidQrLoginCode(trimmed)) {
+            "That QR code was not recognized. Show a new one on the web app and try again."
+        }
+        val (account, token) =
+            postSession(
+                path = "$base/api/login-code/claim",
+                base = base,
+                body = JsonObject(mapOf("code" to JsonPrimitive(trimmed))),
+                unauthorized = { SignInProblem.Refused("That QR code has expired or was already used. Show a new one and try again.") },
+                refuseWithDetail = true,
+            )
+        val previousAccount = account()
+        val previousUrl = serverUrl()
+        val switching = previousAccount != null && (previousUrl != base || previousAccount != account)
+        if (switching && !replaceLocalData) throw QrSwitchNeedsConfirmation(previousAccount!!, previousUrl ?: "", base, account, token)
+        storeSession(base, account, token, switching, previousUrl, previousAccount)
+        return account
+    }
+
+    /**
+     * Completes a QR sign-in after the user confirmed replacing this phone's
+     * data. Call only with a session freshly returned by [signInWithLoginCode].
+     */
+    fun completeQrSignIn(
+        base: String,
+        account: String,
+        token: String,
+    ) {
+        clearLocalData()
+        db.setMetaValue(SYNC_URL_KEY, base)
+        db.setMetaValue(SYNC_ACCOUNT_KEY, account)
+        db.setMetaValue(SYNC_TOKEN_KEY, token)
+        db.setMetaValue(SYNC_MODE_KEY, SYNC_MODE_SERVER)
+    }
+
+    private suspend fun postSession(
+        path: String,
+        base: String,
+        body: JsonObject,
+        unauthorized: () -> SignInProblem,
+        refuseWithDetail: Boolean,
+    ): Pair<String, String> {
         val response =
             try {
-                http.post("$base/api/${if (create) "register" else "sign-in"}") {
+                http.post(path) {
                     contentType(ContentType.Application.Json)
                     setBody(body.toString())
                 }
@@ -135,7 +217,7 @@ class SyncClient(
                 throw SignInProblem.Unreachable(base)
             }
         if (!response.status.isSuccess()) {
-            if (response.status.value == 401) throw SignInProblem.Rejected()
+            if (response.status.value == 401) throw unauthorized()
             val detail =
                 try {
                     ((syncJson.parseToJsonElement(response.bodyAsText()) as? JsonObject)?.get("error") as? JsonPrimitive)?.content
@@ -144,20 +226,30 @@ class SyncClient(
                 ) {
                     null
                 }
-            if ((create || response.status.value == 429) && detail != null) throw SignInProblem.Refused(detail)
+            if ((refuseWithDetail || response.status.value == 429) && detail != null) throw SignInProblem.Refused(detail)
             throw SignInProblem.ServerError(response.status.value)
         }
-        val account: String
-        val token: String
         try {
             val parsed = syncJson.parseToJsonElement(response.bodyAsText()) as JsonObject
-            account = (parsed["account"] as JsonPrimitive).content
-            token = (parsed["accessToken"] as JsonPrimitive).content
+            val account = parsed["account"] as JsonPrimitive
+            val token = parsed["accessToken"] as JsonPrimitive
+            require(account.isString && account.content.isNotBlank() && token.isString && token.content.isNotBlank())
+            return account.content to token.content
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             throw SignInProblem.Refused("The server's answer was not understood. Check the address.")
         }
+    }
+
+    private fun storeSession(
+        base: String,
+        account: String,
+        token: String,
+        switching: Boolean,
+        previousUrl: String?,
+        previousAccount: String?,
+    ) {
         // Sync positions belong to one server+account. Keeping the old token
         // would ask a different server for "changes after N" and get nothing.
         if (switching) {
@@ -170,7 +262,6 @@ class SyncClient(
         db.setMetaValue(SYNC_ACCOUNT_KEY, account)
         db.setMetaValue(SYNC_TOKEN_KEY, token)
         db.setMetaValue(SYNC_MODE_KEY, SYNC_MODE_SERVER)
-        return account
     }
 
     /**
@@ -238,8 +329,18 @@ class SyncClient(
         }
         val total = response.headers["X-Sync-Byte-Size"]?.toLongOrNull()
         onProgress(0, total)
-        val text = response.bodyAsText()
+        val text =
+            try {
+                response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return SyncOutcome.Unreachable("The download was interrupted. Try syncing again.")
+            }
         onProgress(text.length.toLong(), total)
+        if (serverUrl() != base || account() != account || db.metaValue(SYNC_TOKEN_KEY) != authToken) {
+            return SyncOutcome.NotConfigured
+        }
         return try {
             val parsed = syncJson.parseToJsonElement(text) as JsonObject
             val serverToken = (parsed["token"] as JsonPrimitive).long

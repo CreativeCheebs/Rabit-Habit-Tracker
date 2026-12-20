@@ -9,6 +9,8 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -341,5 +343,169 @@ class SyncClientTest {
             val outcome = client.syncOnce()
             assertTrue(outcome is SyncOutcome.ServerRefused)
             assertEquals(500, (outcome as SyncOutcome.ServerRefused).status)
+        }
+
+    private fun claimEngine(
+        account: String = "user@example.com",
+        status: HttpStatusCode = HttpStatusCode.OK,
+        body: String? = null,
+    ) = MockEngine { request ->
+        assertEquals("/api/login-code/claim", request.url.encodedPath)
+        assertEquals(qrCode, (request.bodyJson()["code"] as JsonPrimitive).content)
+        respond(
+            body ?: """{"account":"$account","accessToken":"tok-qr"}""",
+            status,
+            headersOf("Content-Type" to listOf("application/json")),
+        )
+    }
+
+    private val qrCode = "hlq_" + "B".repeat(43)
+
+    @Test
+    fun qrClaimStoresSessionLikePasswordSignIn() =
+        kotlinx.coroutines.test.runTest {
+            val db = freshDb()
+            val client = SyncClient(db, HttpClient(claimEngine()))
+            val account = client.signInWithLoginCode("http://sync.test:8788/", qrCode)
+            assertEquals("user@example.com", account)
+            assertEquals("http://sync.test:8788", db.schemaQueries.selectMetaValue("sync_url").executeAsOne())
+            assertEquals("user@example.com", db.schemaQueries.selectMetaValue("sync_account").executeAsOne())
+            assertEquals("tok-qr", db.schemaQueries.selectMetaValue("sync_token").executeAsOne())
+            assertEquals("server", db.schemaQueries.selectMetaValue("sync_mode").executeAsOne())
+        }
+
+    @Test
+    fun qrClaimToAnotherAccountNeedsConfirmationThenCompletes() =
+        kotlinx.coroutines.test.runTest {
+            val db = freshDb()
+            connected(db)
+            db.schemaQueries.insertHabit("h1", "Mine", "Focus", 1L, 2L, "weekly", 3L)
+            val client = SyncClient(db, HttpClient(claimEngine("b@example.com")))
+            val problem =
+                assertFailsWith<QrSwitchNeedsConfirmation> {
+                    client.signInWithLoginCode("http://sync.test:8789", qrCode)
+                }
+            assertEquals("user@example.com", problem.account)
+            assertEquals("tok-qr", problem.newToken)
+            // Nothing stored yet: the old session is untouched until the user confirms.
+            assertEquals("user@example.com", db.schemaQueries.selectMetaValue("sync_account").executeAsOne())
+            client.completeQrSignIn(problem.newBase, problem.newAccount, problem.newToken)
+            assertEquals("b@example.com", db.schemaQueries.selectMetaValue("sync_account").executeAsOne())
+            assertEquals("tok-qr", db.schemaQueries.selectMetaValue("sync_token").executeAsOne())
+            assertEquals("0", db.schemaQueries.selectMetaValue("token").executeAsOne())
+            assertEquals("0", db.schemaQueries.selectMetaValue("pushed").executeAsOne())
+            assertEquals(
+                0,
+                db.schemaQueries
+                    .selectHabits()
+                    .executeAsList()
+                    .size,
+            )
+            assertEquals(0, exportChanges(db).changes.size, "account A's data must not travel to account B")
+        }
+
+    @Test
+    fun expiredQrClaimIsReportedWithHelp() =
+        kotlinx.coroutines.test.runTest {
+            val db = freshDb()
+            val client = SyncClient(db, HttpClient(claimEngine(status = HttpStatusCode.Unauthorized, body = """{"error":"gone"}""")))
+            val problem =
+                assertFailsWith<SignInProblem.Refused> {
+                    client.signInWithLoginCode("http://sync.test:8788", qrCode)
+                }
+            assertTrue(problem.message!!.contains("expired or was already used"))
+            assertEquals(null, db.schemaQueries.selectMetaValue("sync_account").executeAsOneOrNull())
+        }
+
+    @Test
+    fun qrRateLimitShowsTheServersMessage() =
+        kotlinx.coroutines.test.runTest {
+            val db = freshDb()
+            val engine =
+                claimEngine(
+                    status = HttpStatusCode.TooManyRequests,
+                    body = """{"error":"Slow down"}""",
+                )
+            val client = SyncClient(db, HttpClient(engine))
+            val problem =
+                assertFailsWith<SignInProblem.Refused> {
+                    client.signInWithLoginCode("http://sync.test:8788", qrCode)
+                }
+            assertTrue(problem.message!!.contains("Slow down"))
+            assertEquals(null, db.schemaQueries.selectMetaValue("sync_account").executeAsOneOrNull())
+        }
+
+    @Test
+    fun malformedQrClaimAnswerIsReportedNotThrownRaw() =
+        kotlinx.coroutines.test.runTest {
+            val db = freshDb()
+            val client = SyncClient(db, HttpClient(claimEngine(body = "<html>not json</html>")))
+            assertFailsWith<SignInProblem.Refused> { client.signInWithLoginCode("http://sync.test:8788", qrCode) }
+            assertEquals(null, db.schemaQueries.selectMetaValue("sync_account").executeAsOneOrNull())
+        }
+
+    @Test
+    fun malformedQrCodeIsRejectedBeforeAnyNetworkCall() =
+        kotlinx.coroutines.test.runTest {
+            var calls = 0
+            val db = freshDb()
+            val client =
+                SyncClient(
+                    db,
+                    HttpClient(
+                        MockEngine {
+                            calls++
+                            respond("{}", HttpStatusCode.OK)
+                        },
+                    ),
+                )
+            assertFailsWith<IllegalArgumentException> {
+                client.signInWithLoginCode("http://sync.test:8788", "hl_abc")
+            }
+            assertEquals(0, calls)
+        }
+
+    @Test
+    fun malformedSessionCannotReplaceTheCurrentAccount() =
+        kotlinx.coroutines.test.runTest {
+            val db = freshDb()
+            connected(db)
+            for (body in listOf("""{"account":null,"accessToken":"ok"}""", """{"account":"other","accessToken":" "}""")) {
+                val client = SyncClient(db, HttpClient(claimEngine(body = body)))
+                assertFailsWith<SignInProblem.Refused> {
+                    client.signInWithLoginCode("http://sync.test:8788", qrCode, replaceLocalData = true)
+                }
+                assertEquals("user@example.com", client.account())
+                assertEquals("40", db.schemaQueries.selectMetaValue("token").executeAsOne())
+            }
+        }
+
+    @Test
+    fun lateSyncCannotAdvanceTheNewQrSession() =
+        kotlinx.coroutines.test.runTest {
+            val db = freshDb()
+            connected(db)
+            db.schemaQueries.upsertMetaValue("sync_token", "old")
+            val started = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val engine =
+                MockEngine { request ->
+                    if (request.headers["X-Account-Id"] == "user@example.com") {
+                        started.complete(Unit)
+                        finish.await()
+                        respond("""{"token":99,"changes":[]}""")
+                    } else {
+                        respond("""{"token":3,"changes":[]}""")
+                    }
+                }
+            val client = SyncClient(db, HttpClient(engine))
+            val oldSync = async { client.syncOnce() }
+            started.await()
+            client.completeQrSignIn("http://sync.test:8788", "new@example.com", "new")
+            finish.complete(Unit)
+            assertEquals(SyncOutcome.NotConfigured, oldSync.await())
+            assertEquals("0", db.schemaQueries.selectMetaValue("token").executeAsOne())
+            assertTrue(client.syncOnce() is SyncOutcome.Success)
+            assertEquals("3", db.schemaQueries.selectMetaValue("token").executeAsOne())
         }
 }

@@ -38,6 +38,8 @@ kotlin {
             implementation("androidx.activity:activity-compose:1.11.0")
             implementation(libs.sqldelight.android.driver)
             implementation(libs.ktor.client.okhttp)
+            implementation("com.google.zxing:core:3.4.1")
+            implementation("com.journeyapps:zxing-android-embedded:4.3.0")
         }
         iosMain.dependencies { implementation(libs.sqldelight.native.driver) }
         jvmMain.dependencies {
@@ -61,8 +63,8 @@ android {
         applicationId = "app.habitlab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.4.0"
+        versionCode = 15
+        versionName = "1.5.0"
     }
     buildTypes {
         create("qa") {

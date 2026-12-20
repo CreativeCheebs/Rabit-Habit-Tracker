@@ -116,4 +116,22 @@ class SyncAuthTest {
         repeat(500) { limiter.failure("1.1.1.1", "u$it", now = 1L) }
         assertFalse(limiter.blocked("1.1.1.1", "fresh-user", now = 2L))
     }
+
+    @Test
+    fun syncThrottleIsPerAccountAndRecovers() {
+        SyncLimiter.resetForTests()
+        repeat(240) { assertTrue(SyncLimiter.allow("a@example.com", now = it.toLong()), "sync ${it + 1} is allowed") }
+        assertFalse(SyncLimiter.allow("a@example.com", now = 240L), "the 241st sync in the window is refused")
+        assertTrue(SyncLimiter.allow("b@example.com", now = 240L), "another account is unaffected")
+        assertTrue(SyncLimiter.allow("a@example.com", now = 10 * 60 * 1000L + 241L), "the window passes")
+        SyncLimiter.resetForTests()
+    }
+
+    @Test
+    fun skewedFutureClocksAreClampedToNow() {
+        val now = 1_700_000_000_000L
+        assertEquals(1000L, clampStampClock(1000L, now), "sane clocks pass through")
+        assertEquals(now, clampStampClock(now, now))
+        assertEquals(now + MAX_CLOCK_SKEW_MS, clampStampClock(now + 10 * MAX_CLOCK_SKEW_MS, now), "a wrong-date device cannot win forever")
+    }
 }
