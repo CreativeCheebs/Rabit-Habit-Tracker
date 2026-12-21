@@ -78,4 +78,15 @@ class RunYamlTest {
             assertTrue(YAML_GUIDE_PROMPT.contains(it), it)
         }
     }
+
+    @Test fun guideAllowsMoreHabitsAndUsesTenPointScale() {
+        assertTrue(YAML_GUIDE_PROMPT.contains("1-10 impact points per habit"))
+        assertFalse(YAML_GUIDE_PROMPT.contains("2-6 habits"))
+        assertFalse(YAML_GUIDE_PROMPT.contains("1-4 points"))
+        val text = "habits:\n" + (1..7).joinToString("\n") { "  - name: Habit $it\n    points: 10" }
+        val run = parseRunYaml(text)
+        assertTrue(run.ok, run.errors.toString())
+        assertEquals(7, run.habits.size)
+        assertEquals(10, run.habits.first().points)
+    }
 }

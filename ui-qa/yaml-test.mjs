@@ -73,5 +73,11 @@ describe('parseRunYaml', () => {
     for (const s of ['days_per_week', 'every:', 'habits:', 'ONLY']) {
       assert.ok(YAML_GUIDE_PROMPT.includes(s), s);
     }
+    assert.match(YAML_GUIDE_PROMPT, /1-10 impact points per habit/);
+    assert.doesNotMatch(YAML_GUIDE_PROMPT, /2-6 habits|1-4 points/);
+    const run = parseRunYaml('habits:\n' + Array.from({ length: 7 }, (_, i) => `  - name: Habit ${i + 1}\n    points: 10`).join('\n'));
+    assert.equal(run.ok, true, run.errors.join(';'));
+    assert.equal(run.habits.length, 7);
+    assert.equal(run.habits[0].points, 10);
   });
 });

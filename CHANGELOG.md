@@ -10,6 +10,10 @@ All notable changes are documented here. Follow Keep a Changelog and Semantic Ve
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-21
+
+- The AI run prompt uses a 1–10 impact-point scale and no longer suggests a limit on the number of habits.
+
 ## [1.5.1] - 2026-12-21
 
 - Android and web can copy or download an AI-ready run report with configuration, daily results, optional notes and completion statistics. Reports count past unlogged scheduled opportunities as missed and assess weekly targets after each complete run week.

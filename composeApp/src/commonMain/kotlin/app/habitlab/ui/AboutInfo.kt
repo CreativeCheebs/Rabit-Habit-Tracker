@@ -1,7 +1,7 @@
 package app.habitlab.ui
 
 /** Shown in Settings > About; kept equal to versionName in composeApp/build.gradle.kts (checked by a JVM test). */
-internal const val APP_VERSION = "1.5.1"
+internal const val APP_VERSION = "1.5.2"
 
 internal const val APP_NAME = "Rabit - Habit and Goals Tracker"
 
@@ -44,6 +44,7 @@ internal val PENDING_DECISIONS =
 /** Recent releases from CHANGELOG.md, newest first; the web About lists the same versions. */
 internal val CHANGELOG_ENTRIES =
     listOf(
+        "1.5.2" to "The AI run prompt uses a ten-point scale and no longer suggests a habit limit.",
         "1.5.1" to "Export runs for AI, avoid overlapping dates, and review completed runs.",
         "1.5.0" to
             "Progress counts any day with progress; Undo after every log; Simple Quick Log; reduce motion; opt-in phone reminders; QR sign-in.",

@@ -1,5 +1,12 @@
 # Habit Lab — progress log
 
+## YAML guide release 1.5.2 (2026-12-21)
+
+- Updated the Android and web AI run prompt to recommend 1–10 impact points without suggesting a habit count. The prompt also reflects weekly habits resting after their target is met. Existing nonnegative point values and runs remain supported.
+- Three independent reviewers checked correctness, usability and coverage; corrected the changelog entry placement and clarified that the scale is guidance. Android release, JVM tests and ktlint passed; Node YAML and About tests passed; server tests and build passed. Browser checks on TEST and production verified the copied prompt with disposable local data and API calls blocked. No physical Android device was connected.
+- Backed up TEST data to `~/HabitLab-sync-data-backup-20261221-yaml152.tar.gz` and the production image and SQLite-consistent snapshots to `~/HabitLab-prod-backup-20261221-yaml152`. Deployed the same tested image `habitlab-sync:yaml-152-20261221` to TEST 8788 and production 8789; health passed and both served guides match local source.
+- Published `Rabit-1.5.2-release.apk` (version code 17) without overwrite. APK v2/v3 signatures verified and the certificate matched 1.5.1. The repository lists 1.5.2 as newest and the published file's SHA-256 matched local: `f812b81129ebe3d3897705ad14f375600e84460e020ba42d015df89a5fb216ba`.
+
 ## Android 1.5.1 publication (2026-12-21)
 
 - Owner requested Android publication. Prepared version 1.5.1 (code 16); the release APK, JVM tests and ktlint passed. The unsigned APK reports the expected package and version. Three reviewers checked release metadata, user-facing text and verification requirements.

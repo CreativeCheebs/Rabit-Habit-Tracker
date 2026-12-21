@@ -740,6 +740,7 @@ async function refreshTokens() {
 /* Keep in step with docs/DECISIONS.md ("Waiting on you" and "Decided") and CHANGELOG.md. */
 const APP_VERSION = '1.5.0';
 const CHANGES = [
+  ['1.5.2', 'The AI run prompt uses a ten-point scale and no longer suggests a habit limit.'],
   ['1.5.1', 'Android: export runs for AI, avoid overlapping dates, and review completed runs.'],
   ['1.5.0', 'Progress counts any day with progress; Undo after every log; Simple Quick Log; reduce motion; opt-in phone reminders; QR sign-in.'],
   ['1.4.1', 'Share separates Run so far from Full challenge completion.'],
