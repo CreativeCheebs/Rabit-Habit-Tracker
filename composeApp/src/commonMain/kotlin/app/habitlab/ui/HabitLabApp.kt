@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.habitlab.db.HabitDatabase
+import app.habitlab.db.Run
 import app.habitlab.sync.QrSwitchNeedsConfirmation
 import app.habitlab.sync.SYNC_MODE_OFFLINE
 import app.habitlab.sync.SYNC_MODE_SERVER
@@ -180,6 +182,11 @@ private val defaultDestinations =
     listOf(Destination.Runs, Destination.QuickLog, Destination.Goals, Destination.Share, Destination.Settings)
 private val requiredDestinations = setOf(Destination.Runs, Destination.Settings)
 
+private data class HabitDetails(
+    val habit: Habit,
+    val run: Run?,
+)
+
 private fun Destination.preferenceKey(): String =
     when (this) {
         Destination.Runs -> "runs"
@@ -216,6 +223,7 @@ fun HabitLabApp(
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
     onFirstOfflineUse: () -> Unit = {},
+    onExportReport: (String) -> Unit = {},
 ) {
     var page by remember { mutableStateOf(Destination.Runs) }
     var screenOrder by remember(database) { mutableStateOf(readScreenOrder(database.pref(PREF_SCREEN_ORDER))) }
@@ -223,13 +231,15 @@ fun HabitLabApp(
     val visibleDestinations = screenOrder.filterNot { it in hiddenScreens }
     val pageHistory = remember { mutableStateListOf<Destination>() }
     var backProgress by remember { mutableFloatStateOf(0f) }
-    var detailHabit by remember { mutableStateOf<Habit?>(null) }
+    var detailHabit by remember(database) { mutableStateOf<HabitDetails?>(null) }
     var dense by remember(database) { mutableStateOf(database.pref(PREF_DENSE_LAYOUT) == "1") }
     var runsRevision by remember { mutableIntStateOf(0) }
     var builderCopy by remember { mutableStateOf<Boolean?>(null) }
     var builderSource by remember { mutableStateOf<Int?>(null) }
     var editRunUid by remember { mutableStateOf<String?>(null) }
     var manageRuns by remember { mutableStateOf(false) }
+    var showPastRuns by remember(database) { mutableStateOf(false) }
+    var viewedRunUid by remember(database) { mutableStateOf<String?>(null) }
     var groupHabits by remember(database) { mutableStateOf(database.pref("ui_group_habits") != "0") }
     var historyDays by remember(database) { mutableIntStateOf(database.pref("ui_history_days")?.toIntOrNull()?.coerceIn(7, 21) ?: 7) }
     val syncClient = remember(database) { SyncClient(database, createHttpClient()) }
@@ -299,11 +309,6 @@ fun HabitLabApp(
             if (outcome is SyncOutcome.Success) {
                 syncDirty = false
                 if (outcome.received > 0) runsRevision++
-                val repaired = database.ensureSingleActiveRun()
-                if (repaired > 0) {
-                    runsRevision++
-                    syncDirty = true
-                }
             }
         }
     }
@@ -322,14 +327,6 @@ fun HabitLabApp(
     fun noteLocalChange() {
         syncDirty = true
         doSync()
-    }
-
-    LaunchedEffect(database) {
-        val repaired = database.ensureSingleActiveRun()
-        if (repaired > 0) {
-            runsRevision++
-            noteLocalChange()
-        }
     }
 
     fun attemptSignIn(
@@ -455,7 +452,14 @@ fun HabitLabApp(
                 }
             }
     }
-    val canNavigateBack = builderCopy != null || detailHabit != null || manageRuns || pageHistory.isNotEmpty()
+
+    fun returnToAllRuns() {
+        viewedRunUid = null
+        showPastRuns = true
+        manageRuns = true
+    }
+
+    val canNavigateBack = builderCopy != null || detailHabit != null || viewedRunUid != null || manageRuns || pageHistory.isNotEmpty()
     PlatformBackHandler(
         enabled = canNavigateBack && !showFirstStart && !showSignIn && !showQrLogin && pendingSwitch == null,
         onProgress = { backProgress = it },
@@ -463,6 +467,7 @@ fun HabitLabApp(
             when {
                 builderCopy != null -> builderCopy = null
                 detailHabit != null -> detailHabit = null
+                viewedRunUid != null -> returnToAllRuns()
                 manageRuns -> manageRuns = false
                 pageHistory.isNotEmpty() -> page = pageHistory.removeAt(pageHistory.lastIndex)
             }
@@ -474,7 +479,7 @@ fun HabitLabApp(
             scaleY = 1f - backProgress * 0.08f
             alpha = 1f - backProgress * 0.2f
         }
-    var lastDetail by remember { mutableStateOf<Habit?>(null) }
+    var lastDetail by remember(database) { mutableStateOf<HabitDetails?>(null) }
     if (detailHabit != null) lastDetail = detailHabit
     var lastBuilderCopy by remember { mutableStateOf(true) }
     if (builderCopy != null) lastBuilderCopy = builderCopy!!
@@ -483,7 +488,7 @@ fun HabitLabApp(
     if (systemDarkState != systemDark) systemDarkState = systemDark
     MaterialTheme(colorScheme = palette.toColorScheme(), typography = appTypography()) {
         Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snackbarHostState) }, bottomBar = {
-            if (builderCopy == null && detailHabit == null && !manageRuns) {
+            if (builderCopy == null && detailHabit == null && !manageRuns && viewedRunUid == null) {
                 Column {
                     HorizontalDivider(color = palette.divider)
                     NavigationBar(containerColor = surface, tonalElevation = 0.dp) {
@@ -513,12 +518,25 @@ fun HabitLabApp(
                 }
             }
         }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
+            val pageSemantics =
+                if (manageRuns || detailHabit != null || builderCopy != null) {
+                    Modifier.clearAndSetSemantics {}
+                } else {
+                    Modifier
+                }
+            Column(Modifier.fillMaxSize().padding(padding).then(pageSemantics)) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (page == Destination.Runs) {
+                    if (viewedRunUid != null) {
+                        RoundIconButton(LinePaths.BACK, "Back", onClick = ::returnToAllRuns)
+                        Text(
+                            "Run history",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                    } else if (page == Destination.Runs) {
                         Text(
                             "Today",
                             style = MaterialTheme.typography.displaySmall,
@@ -576,8 +594,8 @@ fun HabitLabApp(
                                 dense = dense,
                                 groupHabits = groupHabits,
                                 historyDays = historyDays,
-                                onManageRuns = { manageRuns = true },
-                                onOpenHabit = { detailHabit = it },
+                                onManageRuns = ::returnToAllRuns,
+                                onOpenHabit = { habit, run -> detailHabit = HabitDetails(habit, run) },
                                 onLocalChange = {
                                     runsRevision++
                                     noteLocalChange()
@@ -593,6 +611,8 @@ fun HabitLabApp(
                                     builderCopy = true
                                 },
                                 onUndoable = ::offerUndo,
+                                viewedRunUid = viewedRunUid,
+                                onExportReport = onExportReport,
                             )
                         Destination.QuickLog ->
                             QuickLogScreen(
@@ -687,6 +707,7 @@ fun HabitLabApp(
                             peekDestination != null &&
                             builderCopy == null &&
                             detailHabit == null &&
+                            viewedRunUid == null &&
                             !manageRuns
                     if (peekingPage) DestinationContent(peekDestination!!)
                     Crossfade(
@@ -714,13 +735,26 @@ fun HabitLabApp(
                     ),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    RunManagementPage(database, runsRevision, onBack = { manageRuns = false }, onEdit = { uid ->
-                        editRunUid = uid
-                        builderCopy = true
-                    }, onChanged = {
-                        runsRevision++
-                        noteLocalChange()
-                    })
+                    RunManagementPage(
+                        database = database,
+                        revision = runsRevision,
+                        today = today,
+                        showPastRuns = showPastRuns,
+                        onTogglePastRuns = { showPastRuns = !showPastRuns },
+                        onBack = { manageRuns = false },
+                        onView = { uid ->
+                            viewedRunUid = uid
+                            manageRuns = false
+                        },
+                        onEdit = { uid ->
+                            editRunUid = uid
+                            builderCopy = true
+                        },
+                        onChanged = {
+                            runsRevision++
+                            noteLocalChange()
+                        },
+                    )
                 }
             }
             AnimatedVisibility(
@@ -728,9 +762,24 @@ fun HabitLabApp(
                 enter = if (reduceMotionPref) EnterTransition.None else fadeIn(),
                 exit = if (reduceMotionPref) ExitTransition.None else fadeOut(),
             ) {
-                lastDetail?.let { habit ->
-                    Surface(Modifier.fillMaxSize().padding(padding).then(peekModifier), color = MaterialTheme.colorScheme.background) {
-                        HabitDetailPage(database, habit, today, onBack = { detailHabit = null }, onChanged = { runsRevision++ })
+                lastDetail?.let { detail ->
+                    Surface(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                            .then(peekModifier)
+                            .semantics { paneTitle = "Habit stats" },
+                        color = MaterialTheme.colorScheme.background,
+                    ) {
+                        HabitDetailPage(
+                            database,
+                            detail.habit,
+                            detail.run,
+                            today,
+                            runsRevision,
+                            onBack = { detailHabit = null },
+                            onChanged = { runsRevision++ },
+                        )
                     }
                 }
             }

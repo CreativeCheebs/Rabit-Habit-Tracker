@@ -27,11 +27,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,21 +66,26 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.habitlab.db.HabitDatabase
+import app.habitlab.db.Run
 import app.habitlab.sync.knownStamps
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -309,18 +317,36 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
     groupHabits: Boolean,
     historyDays: Int,
     onManageRuns: () -> Unit,
-    onOpenHabit: (Habit) -> Unit,
+    onOpenHabit: (Habit, Run?) -> Unit,
     onLocalChange: () -> Unit,
     onStartNextRun: (() -> Unit)? = null,
     onBuildRun: (Int) -> Unit = {},
     onUndoable: (String, () -> Unit) -> Unit = { _, _ -> },
+    viewedRunUid: String? = null,
+    onExportReport: (String) -> Unit = {},
 ) {
-    val latestRun = remember(database, revision) { database.currentRun() }
-    val standalone = remember(database, revision) { loadStandaloneHabits(database) }
+    val latestRun =
+        remember(database, revision, viewedRunUid) {
+            if (viewedRunUid == null) {
+                database.currentRun()
+            } else {
+                database.schemaQueries.selectRunByUid(viewedRunUid).executeAsOneOrNull()
+            }
+        }
+    val standalone =
+        remember(database, revision, viewedRunUid) {
+            if (viewedRunUid == null) loadStandaloneHabits(database) else emptyList()
+        }
+    val openStandaloneHabit: (Habit) -> Unit = { onOpenHabit(it, null) }
+    val listState = key(viewedRunUid) { rememberLazyListState() }
     val runScope = rememberCoroutineScope()
-    var openRow by remember { mutableStateOf<String?>(null) }
+    var openRow by remember(latestRun?.uid) { mutableStateOf<String?>(null) }
     if (latestRun == null) {
         LazyColumn(contentPadding = SCREEN_PADDING, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (viewedRunUid != null) {
+                item { Text("This run is no longer available.", color = muted) }
+                return@LazyColumn
+            }
             item(key = "empty") { EmptyRunsCard(onBuildRun) }
             item(key = "tip") {
                 Banner(palette.surfaceAlt, muted, icon = LinePaths.SPARKLE) {
@@ -331,12 +357,52 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
                 }
             }
             if (standalone.isNotEmpty()) {
-                item(key = "standalone") { StandaloneSection(database, standalone, today, dense, onOpenHabit, onLocalChange, onUndoable) }
+                item(key = "standalone") {
+                    StandaloneSection(database, standalone, today, dense, openStandaloneHabit, onLocalChange, onUndoable)
+                }
             }
         }
         return
     }
     val runDays = latestRun.duration_days.toInt()
+    var showReport by remember(latestRun.uid) { mutableStateOf(false) }
+    var includeNotes by remember(latestRun.uid) { mutableStateOf(true) }
+    var reportCopied by remember(latestRun.uid) { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    if (showReport) {
+        AlertDialog(
+            onDismissRequest = { showReport = false },
+            title = { Text("Export for AI") },
+            text = {
+                Column {
+                    Text("Share this run's configuration, statistics and daily history. Review personal notes before sharing.")
+                    Row(
+                        modifier =
+                            Modifier
+                                .clickable(role = Role.Checkbox) { includeNotes = !includeNotes }
+                                .semantics(mergeDescendants = true) { stateDescription = if (includeNotes) "Checked" else "Not checked" },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = includeNotes, onCheckedChange = null)
+                        Text("Include notes")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(buildRunReport(database, latestRun, today, includeNotes)))
+                    reportCopied = true
+                    showReport = false
+                }) { Text("Copy") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onExportReport(buildRunReport(database, latestRun, today, includeNotes))
+                    showReport = false
+                }) { Text("Download") }
+            },
+        )
+    }
     val runStart = latestRun.start_date
     val isEnded = remember(latestRun, today) { database.isRunEnded(latestRun, today) }
     val habits = remember(database, revision, latestRun) { loadRunHabits(database, latestRun.uid) }
@@ -386,7 +452,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
     var restDaysExpanded by remember(latestRun?.uid) { mutableStateOf(false) }
 
     val completedDays =
-        remember(database, revision, habits) {
+        remember(database, revision, habits, latestRun) {
             habits.associate { habit ->
                 habit.uid() to
                     database.schemaQueries
@@ -400,7 +466,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
     val runEnd = addIsoDays(runStart, runDays - 1)
     val isUpcoming = today < runStart
     val completionPercent =
-        remember(database, revision, habits, today) {
+        remember(database, revision, habits, today, latestRun) {
             runCompletion(database, habits, runStart, if (today < runEnd) today else runEnd).percent
         }
     val habitPairs = remember(habits) { habits.map { it.uid() to it.recurrence } }
@@ -412,7 +478,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
     val todaySummary = if (todayInRun) daySummaries[todayOffset] else DaySummary(0, 0, 0)
     // After the run ends every run day is closed, so count up to the day after the end.
     val progress =
-        remember(daySummaries, today) {
+        remember(daySummaries, today, latestRun) {
             val summaryByDate = daySummaries.indices.associate { addIsoDays(runStart, it) to daySummaries[it] }
             runProgress(runStart, if (today > runEnd) addIsoDays(runEnd, 1) else today) {
                 summaryByDate[it] ?: DaySummary(0, 0, 0)
@@ -421,11 +487,16 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
     val selectedDate = addIsoDays(runStart, selectedOffset)
     val (notDue, due) =
         habits.partition { habit ->
+            val selectedWeekStart = addIsoDays(runStart, (selectedOffset / 7) * 7)
+            val weeklyTarget = Regex("\\d+").find(habit.recurrence)?.value?.toIntOrNull() ?: 1
+            val weeklyRest =
+                habit.recurrence.contains("per week") &&
+                    completedDays[habit.uid()].orEmpty().count { it >= selectedWeekStart && it < selectedDate } >= weeklyTarget
             records[selectedDate]?.containsKey(habit.uid()) != true &&
-                isIntervalRestDay(habit.recurrence, selectedDate, completedDays[habit.uid()].orEmpty())
+                (weeklyRest || isIntervalRestDay(habit.recurrence, selectedDate, completedDays[habit.uid()].orEmpty()))
         }
     val pointsToday = habits.filter { records[today]?.get(it.uid()) == "done" }.sumOf { it.points }
-    val canLog = latestRun.status == "active" && !isEnded
+    val canLog = latestRun.canLogOn(selectedDate, today)
 
     fun stateFor(
         habit: Habit,
@@ -446,9 +517,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
         state: Int,
     ) {
         if (!canLog) return
-        val offset = selectedOffset
-        if (offset >= runDays) return
-        val date = addIsoDays(runStart, offset)
+        val date = selectedDate
         val dbState =
             when (state) {
                 DONE -> "done"
@@ -466,8 +535,8 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
     }
 
     fun cycle(habit: Habit) {
-        if (!canLog || selectedOffset >= runDays) return
-        val date = addIsoDays(runStart, selectedOffset)
+        if (!canLog) return
+        val date = selectedDate
         val before = database.checkInSnapshot(habit.uid(), date)
         val next = database.cycleCheckIn(habit.uid(), date)
         onLocalChange()
@@ -485,26 +554,45 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
         val visual = checkVisualOf(state, !resting && selectedDate < today)
         val dots = (0 until if (dense) 7 else historyDays).map { stateFor(habit, historyStart + it) }
         if (!first) RowDivider()
-        SwipeHabitRow(
-            habit = habit,
-            dots = dots,
-            selectedDay = selectedDay,
-            dense = dense,
-            openRow = openRow,
-            onOpenRow = { openRow = it },
-            onCommit = { commit(habit, it) },
-            onOpen = { onOpenHabit(habit) },
-            scope = runScope,
-            enabled = canLog,
-            openEnabled = !isEnded,
-            visual = visual,
-            meta = habitMeta(habit, visual, selectedDate == today),
-            earned = if (state == "done" && !hidePointsPref) habit.points else null,
-            onCycle = { cycle(habit) },
-        )
+        key(latestRun.uid, selectedDate) {
+            SwipeHabitRow(
+                habit = habit,
+                dots = dots,
+                selectedDay = selectedDay,
+                dense = dense,
+                openRow = openRow,
+                onOpenRow = { openRow = it },
+                onCommit = { commit(habit, it) },
+                onOpen = { onOpenHabit(habit, latestRun) },
+                scope = runScope,
+                enabled = canLog,
+                visual = visual,
+                meta = habitMeta(habit, visual, selectedDate == today),
+                earned = if (state == "done" && !hidePointsPref) habit.points else null,
+                onCycle = { cycle(habit) },
+            )
+        }
     }
 
-    LazyColumn(contentPadding = SCREEN_PADDING, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(state = listState, contentPadding = SCREEN_PADDING, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        val allRuns = database.schemaQueries.selectRuns().executeAsList()
+        val conflicts =
+            allRuns.flatMapIndexed { index, run ->
+                allRuns
+                    .drop(index + 1)
+                    .filter {
+                        runDatesOverlap(run.start_date, run.duration_days.toInt(), it.start_date, it.duration_days.toInt())
+                    }.map { "${run.name} / ${it.name}" }
+            }
+        if (conflicts.isNotEmpty()) {
+            item(key = "overlap-warning") {
+                Column {
+                    Text("Run dates overlap", style = MaterialTheme.typography.titleMedium)
+                    Text("Overlapping runs: ${conflicts.joinToString()}. Choose Edit or Delete in All runs to resolve it.")
+                    TextButton(onClick = onManageRuns) { Text("Review runs") }
+                }
+            }
+        }
         item(key = "run-card") {
             RunHeroCard(
                 runName = runName,
@@ -531,33 +619,45 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
                 isUpcoming = isUpcoming,
                 startDate = runStart,
                 onOpenRuns = onManageRuns,
-                onStartNextRun = onStartNextRun,
+                onStartNextRun = if (viewedRunUid == null) onStartNextRun else null,
             )
+        }
+        item(key = "export-report") {
+            Column {
+                TextButton(onClick = { showReport = true }) { Text("Export for AI") }
+                if (reportCopied) {
+                    Text(
+                        "Report copied.",
+                        color = muted,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+            }
         }
         if (isEnded) {
             item(key = "ended-note") {
                 Text(
-                    "Run completed · History is read-only",
+                    "Select a date to add or edit a check-in.",
                     color = muted,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-        } else {
-            item(key = "week") {
-                WeekStrip(
-                    runStart = runStart,
-                    runDays = runDays,
-                    today = today,
-                    todayOffset = todayOffset,
-                    selectedOffset = selectedOffset,
-                    daySummaries = daySummaries,
-                    onSelect = {
-                        selectedOffset = it
-                        openRow = null
-                    },
-                )
-            }
+        }
+        item(key = "week") {
+            WeekStrip(
+                runStart = runStart,
+                runDays = runDays,
+                today = today,
+                todayOffset = todayOffset,
+                selectedOffset = selectedOffset,
+                daySummaries = daySummaries,
+                onSelect = {
+                    selectedOffset = it
+                    openRow = null
+                },
+            )
         }
         if (latestRun.status != "active" && !isEnded) {
             item(key = "stopped-note") {
@@ -607,7 +707,9 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
             }
         }
         if (standalone.isNotEmpty()) {
-            item(key = "standalone-card") { StandaloneSection(database, standalone, today, dense, onOpenHabit, onLocalChange, onUndoable) }
+            item(key = "standalone-card") {
+                StandaloneSection(database, standalone, today, dense, openStandaloneHabit, onLocalChange, onUndoable)
+            }
         }
         if (!hidePointsPref) item(key = "points-chart") { PointsPerDayCard(pointsPerRunDay, habits.sumOf { it.points }) }
         if (!hidePointsPref) {
@@ -1079,14 +1181,17 @@ internal fun progressLine(progress: RunProgress): String =
 @Composable internal fun RunManagementPage(
     database: HabitDatabase,
     revision: Int,
+    today: String,
+    showPastRuns: Boolean,
+    onTogglePastRuns: () -> Unit,
     onBack: () -> Unit,
+    onView: (String) -> Unit,
     onEdit: (String) -> Unit,
     onChanged: () -> Unit,
 ) {
     val runs = remember(database, revision) { database.schemaQueries.selectRuns().executeAsList() }
     val current = remember(database, revision) { database.currentRun()?.uid }
     val orderedRuns = listOfNotNull(runs.firstOrNull { it.uid == current }) + runs.filter { it.uid != current }
-    var showPastRuns by remember { mutableStateOf(false) }
     val visibleRuns = if (showPastRuns) orderedRuns else orderedRuns.take(1)
     var pending by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -1095,20 +1200,27 @@ internal fun progressLine(progress: RunProgress): String =
             Text("All runs", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 4.dp).semantics { heading() })
         }
         if (runs.size > 1) {
-            TextButton(onClick = { showPastRuns = !showPastRuns }) {
+            TextButton(onClick = onTogglePastRuns) {
                 Text(if (showPastRuns) "Hide past runs" else "Show past runs (${runs.size - 1})")
             }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(visibleRuns, key = { it.uid }) { run ->
+                val completed = database.isRunEnded(run, today)
                 SectionCard(radius = 20.dp, padding = 0.dp) {
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
                         Text(run.name, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "${run.start_date} · ${run.status}",
+                            "${run.start_date} · ${if (completed) "Completed" else run.status}",
                             color = muted,
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        if (completed && run.uid != current) {
+                            TextButton(
+                                onClick = { onView(run.uid) },
+                                modifier = Modifier.semantics { contentDescription = "View run, ${run.name}" },
+                            ) { Text("View run") }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { onEdit(run.uid) }) { Text("Edit") }
                             if (run.status ==
@@ -1220,7 +1332,6 @@ private val ROW_SHAPE = RoundedCornerShape(16.dp)
     onOpen: () -> Unit,
     scope: kotlinx.coroutines.CoroutineScope,
     enabled: Boolean = true,
-    openEnabled: Boolean = true,
     visual: CheckVisual = CheckVisual.Todo,
     meta: String = "",
     earned: Int? = null,
@@ -1282,9 +1393,10 @@ private val ROW_SHAPE = RoundedCornerShape(16.dp)
                         Modifier.clip(ROW_SHAPE)
                     },
                 ).background(surface)
-                .clickable(enabled = enabled || openEnabled) { if (enabled && trayOpen) settle(0f, 0f) else onOpen() }
-                .semantics {
-                    contentDescription = if (openEnabled) "${habit.name}, open details" else "${habit.name}, completed run, read-only"
+                .clickable(role = Role.Button, onClickLabel = "Open habit stats") {
+                    if (enabled && trayOpen) settle(0f, 0f) else onOpen()
+                }.semantics {
+                    contentDescription = "${habit.name}, open details"
                     if (enabled) {
                         customActions =
                             listOf(

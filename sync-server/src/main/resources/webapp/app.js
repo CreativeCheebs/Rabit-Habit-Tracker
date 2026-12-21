@@ -303,7 +303,6 @@ async function sync() {
     }).filter(Boolean);
     const resp = await api('/api/sync', { device: deviceId(), token: Number(localStorage.getItem(LS.token) || 0), changes });
     for (const r of resp.changes || []) mergeIncoming(r);
-    ensureSingleActiveRun();
     localStorage.setItem(LS.token, String(resp.token));
     for (const [k, s] of snap) if (dirty.get(k) === s) dirty.delete(k);
     saveMirror();
@@ -398,8 +397,12 @@ function dueHabits(today, list) {
 // after an earlier completion are placed in the optional section.
 function restingHabits(today, list) {
   const done = rows('check_in').filter((c) => c.state === 'done' && c.day < today);
-  return list.filter((h) => h.recurrence_type === 'interval' && !checkInsByDay(today)[h.uid] &&
-    done.some((c) => c.habit_uid === h.uid && daysBetween(c.day, today) < (h.recurrence_value || 1)));
+  const run = allRuns().find((r) => r.start_date <= today && today <= runEnd(r));
+  const inRun = run && run.start_date <= today && today <= runEnd(run);
+  const weekStart = inRun ? addDays(run.start_date, Math.floor(daysBetween(run.start_date, today) / 7) * 7) : '';
+  return list.filter((h) => !checkInsByDay(today)[h.uid] && (h.recurrence_type === 'interval'
+    ? done.some((c) => c.habit_uid === h.uid && daysBetween(c.day, today) < (h.recurrence_value || 1))
+    : inRun && done.filter((c) => c.habit_uid === h.uid && c.day >= weekStart).length >= (h.recurrence_value || 1)));
 }
 function runDayIndex(run, day) {
   return daysBetween(run.start_date, day);
@@ -934,7 +937,6 @@ function boot() {
   $('acctBtn').addEventListener('click', (e) => { e.stopPropagation(); $('acctMenu').classList.toggle('open'); });
   document.addEventListener('click', (e) => { if (!e.target.closest('.acct-wrap')) $('acctMenu').classList.remove('open'); });
   if (localStorage.getItem(LS.key)) {
-    ensureSingleActiveRun();
     setLoggedIn(true);
     showView('runs');
     showWelcomeIfNeeded();
@@ -1277,6 +1279,83 @@ function deleteRun(uid) {
   if (historyRunUid === uid) historyRunUid = '';
   renderRuns();
 }
+function buildRunReport(run, today, includeNotes) {
+  const end = runEnd(run);
+  const linkedIds = new Set(rows('run_habit').filter((r) => r.run_uid === run.uid).map((r) => r.habit_uid));
+  const allLinkedIds = new Set(rows('run_habit').map((r) => r.habit_uid));
+  const linked = rows('habit').filter((h) => linkedIds.has(h.uid));
+  const checks = rows('check_in').filter((c) => c.day >= run.start_date && c.day <= end && c.day <= today);
+  const standalone = rows('habit').filter((h) => !allLinkedIds.has(h.uid) && checks.some((c) => c.habit_uid === h.uid));
+  const lines = [`# Habit Lab run report: ${run.name}`,
+    `Generated for ${today}. This is recorded activity, not a measurement of habit automaticity.`,
+    `Run: ${run.start_date} to ${end}; ${run.duration_days} days; ${run.status}.`,
+    `Configuration: ${linked.length} run habits; ${standalone.length} logged standalone habits.`,
+    'Past unlogged scheduled days count as missed. Assessed completion includes only past days and complete seven-day run weeks.',
+    `Partial logs are progress but are not full completions. Notes are ${includeNotes ? 'included' : 'excluded'}.`];
+  let totalDone = 0, totalPartial = 0, totalSkipped = 0, totalOpportunities = 0, totalCompleted = 0;
+  const sections = [];
+  for (const habit of linked.concat(standalone)) {
+    const own = checks.filter((c) => c.habit_uid === habit.uid);
+    const byDay = new Map(own.map((c) => [c.day, c]));
+    const done = own.filter((c) => c.state === 'done').length;
+    const partial = own.filter((c) => c.state === 'partial').length;
+    const skipped = own.filter((c) => c.state === 'skipped').length;
+    totalDone += done; totalPartial += partial; totalSkipped += skipped;
+    const section = [`\n## ${habit.title}`,
+      `${standalone.includes(habit) ? 'Standalone' : 'Run habit'}; group: ${habit.group_name}; schedule: ${recurrenceLabel(habit)}; impact points: ${habit.impact_points}.`,
+      `Recorded: ${done} done, ${partial} partial, ${skipped} skipped.`];
+    const dates = Array.from({length: run.duration_days}, (_, i) => addDays(run.start_date, i)).filter((d) => d <= today);
+    let opportunities = 0, completedOpportunities = 0;
+    if (habit.recurrence_type === 'weekly') {
+      for (let i = 0; i < dates.length; i += 7) {
+        const week = dates.slice(i, i + 7);
+        const count = week.filter((d) => byDay.get(d)?.state === 'done').length;
+        const target = Number(habit.recurrence_value) || 1;
+        const result = week.length === 7 && week[6] < today ? `${Math.max(0, target - count)} missed` : 'in progress; not assessed';
+        if (week.length === 7 && week[6] < today) { opportunities += target; completedOpportunities += Math.min(count, target); }
+        section.push(`Week ${Math.floor(i / 7) + 1}: ${count} of ${target} done; ${result}.`);
+        section.push(`Weekly target progress: ${Math.floor(count * 100 / target)}%.`);
+      }
+    }
+    for (const date of dates) {
+      const record = byDay.get(date);
+      const resting = habit.recurrence_type === 'interval' && rows('check_in').some((c) => c.habit_uid === habit.uid && c.state === 'done' && c.day < date && daysBetween(c.day, date) < (Number(habit.recurrence_value) || 1));
+      const state = record?.state || (habit.recurrence_type === 'weekly' ? 'rest / unscheduled' : resting ? 'rest' : date === today ? 'pending' : 'missed (unlogged)');
+      if (habit.recurrence_type !== 'weekly' && date < today && (record || !resting)) {
+        opportunities++; if (record?.state === 'done') completedOpportunities++;
+      }
+      section.push(`- ${date}: ${state}${includeNotes && record?.comment ? ` — note: ${record.comment}` : ''}`);
+    }
+    totalOpportunities += opportunities; totalCompleted += completedOpportunities;
+    section.push(`Assessed completion: ${completedOpportunities} of ${opportunities} opportunities${opportunities ? ` (${Math.floor(completedOpportunities * 100 / opportunities)}%).` : '.'}`);
+    sections.push(section.join('\n'));
+  }
+  lines.push(`Overall recorded: ${totalDone} done, ${totalPartial} partial, ${totalSkipped} skipped.`,
+    `Overall assessed completion: ${totalCompleted} of ${totalOpportunities} opportunities${totalOpportunities ? ` (${Math.floor(totalCompleted * 100 / totalOpportunities)}%).` : '.'}`, ...sections);
+  return lines.join('\n');
+}
+function openRunReport() {
+  const run = displayedRun();
+  if (!run) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'sheet';
+  dialog.setAttribute('aria-labelledby', 'reportTitle');
+  dialog.innerHTML = `<div class="sheet-form"><h2 id="reportTitle">Export for AI</h2><p>Share this run’s configuration, statistics and daily history. Review personal notes before sharing.</p><label><input type="checkbox" id="reportNotes" checked> Include notes</label><div class="sheet-actions"><button type="button" class="btn-text" id="reportCancel">Cancel</button><button type="button" class="btn" id="reportDownload">Download</button><button type="button" class="btn-primary" id="reportCopy">Copy</button></div></div>`;
+  document.body.append(dialog);
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelector('#reportCancel').onclick = () => dialog.close();
+  const report = () => buildRunReport(run, todayLocal(), dialog.querySelector('#reportNotes').checked);
+  dialog.querySelector('#reportCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(report()); dialog.close(); toast('Report copied.'); }
+    catch { toast('Copy failed. Download the report instead.'); }
+  };
+  dialog.querySelector('#reportDownload').onclick = () => {
+    const url = URL.createObjectURL(new Blob([report()], {type: 'text/markdown;charset=utf-8'}));
+    const link = document.createElement('a'); link.href = url; link.download = `${slug(run.name) || 'run'}-report.md`; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000); dialog.close();
+  };
+  dialog.showModal();
+}
 function renderRuns() {
   const body = $('runsBody');
   const today = todayLocal();
@@ -1338,14 +1417,17 @@ function renderRuns() {
   const actions = historyRunUid ? '<button type="button" class="btn surface" data-click="closeRunHistory">Back to current run</button>'
     : ended ? `<button type="button" class="btn primary" data-click="startNextRun" data-a="${safeId(run.uid)}">${svg('plus', 16)} Start next run</button>`
       : `<button type="button" class="btn surface" data-click="openEdit" data-a="${safeId(run.uid)}">${svg('write', 14)} Edit run</button>`;
-  body.innerHTML = `<section class="hero run-card" aria-label="${historyRunUid ? 'Past run' : 'Active run'}">
+  const everyRun = allRuns();
+  const conflicts = everyRun.flatMap((r, i) => everyRun.slice(i + 1).filter((other) => r.start_date <= runEnd(other) && other.start_date <= runEnd(r)).map((other) => `${r.name} / ${other.name}`));
+  const conflictWarning = conflicts.length ? `<section class="card"><h2>Run dates overlap</h2><p>Overlapping runs: ${conflicts.map(esc).join(', ')}. Choose Edit or Delete in All runs to resolve it.</p><button type="button" class="btn" data-click="openAllRuns">Review runs</button></section>` : '';
+  body.innerHTML = `${conflictWarning}<section class="hero run-card" aria-label="${historyRunUid ? 'Past run' : 'Active run'}">
     <div class="hero-top">${ringSvg(doneCount, st.due, 96)}
       <div class="hero-text"><span class="run-label">${eyebrow}</span>
       <h2 class="hero-progress">${progressLine}</h2>
       ${headline ? `<span class="hero-status">${esc(headline)}</span>` : ''}
       <span class="hero-meta"><span class="pts">+${dayPts} ${dayPts === 1 ? 'pt' : 'pts'} ${isToday ? 'today' : 'that day'} · </span>${pct}% of run so far<span class="pts run-total"> · ${earned} ${earned === 1 ? 'pt' : 'pts'} total</span>${readOnly ? ' · History is read-only' : ''}</span></div></div>
     <div class="run-days" role="img" aria-label="Run days: ${progressLine} so far, ${dur} in total. Days without a log show as not logged." style="--n:${dur}">${bars}</div>
-    <div class="hero-actions">${actions}<button type="button" class="btn ghost" data-click="openAllRuns">All runs</button></div></section>
+    <div class="hero-actions">${actions}<button type="button" class="btn ghost" data-click="openRunReport">Export for AI</button><button type="button" class="btn ghost" data-click="openAllRuns">All runs</button></div></section>
     <div class="today-grid"><div class="today-main">
     ${visibleHabits.length ? groupedRows(visibleHabits, day, canLog, !readOnly) : `<div class="empty">${habits.length ? 'Every habit is resting on this day.' : 'This run has no habits yet. Use Edit run to add some.'}</div>`}
     ${restingBlock(resting, day, canLog, !readOnly)}
@@ -1807,7 +1889,7 @@ function editorSlot(e) {
     ['yaml', 'Paste YAML', 'Plan it with an AI chat', 'code'],
   ];
   const notes = {
-    copy: 'Copied habits stay linked to the original run — editing one here updates both. Past check-ins on overlapping dates count toward the new run.',
+    copy: 'Copied habits stay linked to the original run — editing one here updates both. Choose dates that do not overlap another run.',
     scratch: 'Start empty, then add new habits or attach ones you already have.',
     yaml: 'Ask an AI chat for a run file, paste it below, then fine-tune it here.',
   };
@@ -1960,6 +2042,8 @@ function createRun() {
   }
   const days = clampDays(e.days);
   const start = validStart(e.start);
+  const overlap = allRuns().find((r) => r.start_date <= addDays(start, days - 1) && start <= runEnd(r));
+  if (overlap) { showRunError(`These dates overlap with “${overlap.name}”. Choose dates outside that run.`); return; }
   const named = e.habits.filter((h) => (h.name || '').trim());
   if (!named.length) { showRunError('Add at least one habit.'); return; }
   const duplicate = duplicateHabitName(named);
@@ -2011,6 +2095,8 @@ function saveEdit() {
   if (duplicate) { showRunError(`“${duplicate}” appears more than once. Give each habit a different name.`); return; }
   const days = clampDays(e.days);
   const start = validStart(e.start);
+  const overlap = allRuns().find((r) => r.uid !== e.uid && r.start_date <= addDays(start, days - 1) && start <= runEnd(r));
+  if (overlap) { showRunError(`These dates overlap with “${overlap.name}”. Choose dates outside that run.`); return; }
   putRow('run', e.uid, { uid: e.uid, name: (e.name || '').trim() || 'Untitled run', start_date: start, duration_days: days });
   const keep = new Set();
   for (const h of named) {
@@ -2183,6 +2269,7 @@ const ACTIONS = {
   pickDay: (a) => selectDay(a),
   weekShift: (a) => shiftSelectedDay(Number(a)),
   openAllRuns: () => openAllRuns(),
+  openRunReport: () => openRunReport(),
   openStandalone: () => openStandalone(),
   openHabitEdit: (a) => openHabitEdit(a),
   openBuilder: () => openBuilder(),

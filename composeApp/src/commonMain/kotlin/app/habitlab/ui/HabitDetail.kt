@@ -36,13 +36,16 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.habitlab.db.HabitDatabase
+import app.habitlab.db.Run
 import kotlin.math.max
 
 /** Everything worth knowing about one habit: version, three numbers, two charts, and its look. */
 @Composable internal fun HabitDetailPage(
     database: HabitDatabase,
     habit: Habit,
+    run: Run?,
     today: String,
+    revision: Int,
     onBack: () -> Unit,
     onChanged: () -> Unit,
 ) {
@@ -53,12 +56,13 @@ import kotlin.math.max
     val tone = palette.habitTone(colorKey)
     val tint = tone.solid
 
-    val run = remember(database) { database.currentRun() }
-    val runStart = run?.start_date ?: today
-    val runDays = run?.duration_days?.toInt() ?: 21
+    val statsRun = run ?: remember(database, revision) { database.currentRun() }
+    val runStart = statsRun?.start_date ?: today
+    val runDays = statsRun?.duration_days?.toInt() ?: 21
+    val lastRunDay = if (run == null) today else minOf(today, addIsoDays(runStart, runDays - 1))
     val elapsed = (0 until runDays).count { addIsoDays(runStart, it) <= today }.coerceIn(1, runDays)
     val checkIns =
-        remember(database, habit.uid()) {
+        remember(database, habit.uid(), revision) {
             database.schemaQueries.selectCheckInsForHabit(habit.uid()).executeAsList().associate {
                 it.day to
                     it.state
@@ -80,8 +84,7 @@ import kotlin.math.max
     val completion = doneInRun * 100 / elapsed
     val streak =
         run {
-            // consecutive progress days ending today, or yesterday if today is still open
-            var day = if (hasProgress(today)) today else addIsoDays(today, -1)
+            var day = lastRunDay
             var n = 0
             while (day >= runStart) {
                 if (hasProgress(day)) {

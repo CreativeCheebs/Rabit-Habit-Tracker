@@ -1,5 +1,21 @@
 # Habit Lab — progress log
 
+## AI run export and overlap protection (2026-12-21)
+
+- Added copy/download reports on Android and web with run configuration, recorded daily results, optional notes, logged standalone habits, weekly assessments, rest days and assessed completion. Reports describe recorded activity and do not estimate automaticity. Completed weeks start at the run's first date; incomplete weeks are not assessed as missed.
+- Both run editors reject overlapping dates. Existing synced conflicts are retained and surfaced for review. Weekly habits move to rest after their target is met. The owner authorized a read-only production check; neither account had overlapping non-deleted runs, and no production data was changed.
+- Independent code, accessibility and test reviews found issues with archive inclusion, pre-run rest, overlap checking and accessibility; fixes were applied. Android JVM tests, QA build and ktlint passed, along with the isolated browser report check and existing offline browser checks. No Android device or iOS simulator test was run.
+- The existing offline browser regression script overwrote `docs/screenshots/web-runs-desktop.png` and `docs/screenshots/web-runs-mobile.png`. Both already had uncommitted changes before this task; their earlier working-tree versions were not captured and could not be restored.
+- TEST data was backed up to `~/HabitLab-sync-data-backup-20261221-run-report.tar.gz`. Deployed `habitlab-sync:run-report-20261221` to TEST 8788 with the established helper. Health, registration/sign-in smoke, and the isolated report/download/conflict browser check against the served build passed; browser API calls were blocked during the report check.
+- The owner said "all good" on 2026-12-21. Backed up the prior production Docker image and SQLite-consistent data snapshots to `~/HabitLab-prod-backup-20261221-run-report` (integrity checks passed), then promoted the exact TEST image to production 8789. Production health passed, its served app matched TEST and local source, and the report/download/conflict check passed against production with browser API calls blocked and disposable local data. No production account data was used for QA.
+
+## Android completed-run check-ins and stats (2026-12-20)
+
+- Completed runs keep their date picker and check-in controls for days within the scheduled run. Tap a habit name for its stats. Older completed runs open through **All runs → Show past runs → View run** with their own stats and without reactivating the run. Past runs count as completed once their scheduled dates have elapsed, including runs that were marked stopped when a new one started.
+- Three independent reviews covered correctness, accessibility and testing. Fixed inherited scroll position, standalone habit streaks after run end and screen-reader labels for opening past runs. Added a date-boundary regression test and an offline QA Maestro flow.
+- Passed `gradlew.bat :composeApp:assembleQa :composeApp:jvmTest :composeApp:ktlintCheck :composeApp:detekt --offline --continue --console=plain` with 131 passing tests. Detekt reported `NO-SOURCE`. Standalone server `gradlew.bat test buildFatJar --offline --console=plain` passed with 45 tests. No Android device or emulator was available for Maestro, and the iOS simulator was unavailable on Windows.
+- Backed up TEST data to `~/HabitLab-sync-data-backup-20261220-235546-android-history.tar.gz` and redeployed TEST 8788 as `habitlab-sync:android-history-20261220` with the established helper. Health and authenticated smoke checks passed, and all files from the TEST backup were still present. A disposable TEST account synced a historical entry and its edit to a second client with the original date and note. Android publication and the production and Git release steps await owner approval.
+
 ## Android and hosted app 1.5.0 (2026-12-20)
 
 - Published Rabit 1.5.0 (15) to the owner’s F-Droid repository without overwriting. HTTP 200. The index confirmed code 15 as newest, the same signing certificate as 1.4.1 and the exact APK SHA-256 `244846029b54da8716d669bff5e7b52ebee457ff76a72e02f685b370c77fd2e7`.

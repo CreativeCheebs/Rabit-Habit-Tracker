@@ -141,9 +141,16 @@ try {
   assert.equal(await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('habitlab.db')).check_in).length), stoppedCheckIns);
   await page.evaluate(() => window.showView('runs'));
 
+  // A stopped run keeps its scheduled dates, so move it to history before starting another run.
+  await page.locator('.run-management summary').click();
+  await page.locator('.run-management-row').filter({ hasText: 'Edited run' }).getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator('#runStart').fill('2020-01-02');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+
   await page.getByRole('button', { name: 'New run' }).click();
   assert.equal(await page.locator('#editorHabits .hname').first().textContent(), 'Edited habit');
   await page.locator('#runName').fill('Copied run');
+  await page.locator('#runStart').fill('2020-02-01');
   await page.getByRole('button', { name: 'Create run' }).click();
   assert.equal(await page.locator('#activeRunSelect').count(), 0);
   assert.equal(await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('habitlab.db')).run)
@@ -225,7 +232,7 @@ try {
   assert.equal(await page.evaluate(() => document.fonts.check('16px "Plus Jakarta Sans"')), true);
   await page.evaluate(() => window.showView('runs'));
   assert.deepEqual(errors, []);
-  // A legacy parallel active run is stopped on load; its row and history survive.
+  // A parallel active run is preserved until the owner resolves it.
   await page.evaluate(() => {
     const db = JSON.parse(localStorage.getItem('habitlab.db'));
     db.run.legacy = { v: { uid: 'legacy', name: 'Legacy run', start_date: '2020-01-01', duration_days: 7, status: 'active' }, s: {} };
@@ -235,8 +242,8 @@ try {
   assert.equal(await page.evaluate(() => {
     const db = JSON.parse(localStorage.getItem('habitlab.db'));
     return Object.values(db.run).filter((entry) => entry.v.status === 'active' && !entry.v._deleted).length;
-  }), 1);
-  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('habitlab.db')).run.legacy.v.status), 'stopped');
+  }), 2);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('habitlab.db')).run.legacy.v.status), 'active');
   await page.locator('.run-management summary').click();
   await page.locator('.run-management-row').filter({ hasText: 'Copied run' }).getByRole('button', { name: 'Make active' }).click();
   assert.deepEqual(await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('habitlab.db')).run)

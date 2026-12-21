@@ -1,0 +1,43 @@
+appId: app.habitlab.qa
+---
+# Offline QA only. Create "History QA run" starting 2026-01-01 for 14 days, with
+# a daily "History walk" habit and no check-ins. Then create "Current QA run"
+# starting today for 7 days with a different habit.
+- launchApp
+- tapOn: "(?s).*Current QA run.*"
+- tapOn: "Show past runs.*"
+- scrollUntilVisible:
+    element: "View run, History QA run"
+- tapOn: "View run, History QA run"
+- assertVisible: Run history
+- scrollUntilVisible:
+    element: Previous week
+- tapOn: Previous week
+- tapOn: Thursday Jan 1
+- scrollUntilVisible:
+    element: "History walk, not logged.*"
+- tapOn: "History walk, not logged.*"
+- assertVisible: "History walk, done.*"
+- tapOn: Undo
+- assertVisible: "History walk, not logged.*"
+- tapOn: "History walk, not logged.*"
+- scrollUntilVisible:
+    element: Friday Jan 2
+    direction: UP
+- tapOn: Friday Jan 2
+- scrollUntilVisible:
+    element: "History walk, not logged.*"
+- scrollUntilVisible:
+    element: Thursday Jan 1
+    direction: UP
+- tapOn: Thursday Jan 1
+- scrollUntilVisible:
+    element: "History walk, done.*"
+- tapOn: "History walk, open details.*"
+- scrollUntilVisible:
+    element: COMPLETION
+- assertVisible: "of 14 run days"
+- back
+- assertVisible: "History walk, done.*"
+- back
+- assertVisible: All runs

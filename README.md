@@ -7,6 +7,8 @@ Build a routine one day at a time. Rabit helps you plan a habit run, check in ea
 - **Plan a run:** choose its length and habits, then track each day in one place.
 - **Check in quickly.** Open **Quick Log** on Android or the web to see one habit at a time. Add an optional comment, then choose Done, Partial, or Skip. The strip fills as you log each habit. Use Undo to go back.
 - **See your progress:** review daily completion, impact points, and run charts.
+- **Share a run with an AI:** open the current or a past run, choose **Export for AI**, then copy or download its report. Notes are included by default and can be excluded. The report assesses weekly targets after each full seven-day period from the run's start.
+- **Catch up on Android.** To log a day in a completed run, select its date on **Today** and use the habit's check-in circle. To find an older completed run, tap the run card, then **Show past runs → View run**. Tap the habit's name to open its stats.
 - **Keep control of your data:** use Android offline, or sync through a server you host.
 - **Share an update:** on Android, choose which habits can appear in a copied daily text summary. Sharing choices currently stay on that device.
 - **Show it in Reskon:** connect the server to the [Reskon dashboard](docs/reskon-plugin.md) to see today's habits, daily counts, and streaks as widgets, and tick a habit from inside Reskon.

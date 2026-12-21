@@ -27,6 +27,8 @@ class MainActivity : ComponentActivity() {
     private val today = mutableStateOf(LocalDate.now().toString())
     private lateinit var exportBackupLauncher: ActivityResultLauncher<String>
     private lateinit var importBackupLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var exportReportLauncher: ActivityResultLauncher<String>
+    private var pendingReport = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,6 +43,16 @@ class MainActivity : ComponentActivity() {
             registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri != null) importBackup(uri)
             }
+        exportReportLauncher =
+            registerForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+                if (uri != null) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { it.write(pendingReport.toByteArray(Charsets.UTF_8)) }
+                            ?: error("Could not open the selected destination")
+                    }.onFailure { Toast.makeText(this, "Report could not be saved", Toast.LENGTH_LONG).show() }
+                }
+                pendingReport = ""
+            }
         setContent {
             database.value?.let { db ->
                 HabitLabApp(
@@ -49,6 +61,10 @@ class MainActivity : ComponentActivity() {
                     onFirstOfflineUse = { seedIfNeeded(db) },
                     onExportBackup = { exportBackupLauncher.launch("HabitLab-backup.rabitbackup") },
                     onImportBackup = { importBackupLauncher.launch(arrayOf("*/*")) },
+                    onExportReport = {
+                        pendingReport = it
+                        exportReportLauncher.launch("HabitLab-run-report.md")
+                    },
                 )
             }
             val bars = palette

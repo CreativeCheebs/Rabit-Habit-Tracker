@@ -16,6 +16,8 @@ INSERT OR IGNORE INTO sync_meta VALUES ('applying', '0');
 PRAGMA temp_store = MEMORY;
 selectHabits:
 SELECT * FROM habit WHERE archived = 0 ORDER BY group_name, title;
+selectAllHabits:
+SELECT * FROM habit ORDER BY group_name, title;
 selectHabitsForRun:
 SELECT habit.* FROM habit INNER JOIN run_habit ON run_habit.habit_uid = habit.uid WHERE run_habit.run_uid = ? ORDER BY habit.group_name, habit.title;
 selectRuns:

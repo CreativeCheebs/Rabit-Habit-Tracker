@@ -8,6 +8,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class RunHabitsTest {
+    @Test fun runDatesIncludeBothEndpoints() {
+        assertTrue(runDatesOverlap("2026-12-01", 7, "2026-12-07", 3))
+        assertTrue(runDatesOverlap("2026-12-04", 1, "2026-12-01", 7))
+        assertFalse(runDatesOverlap("2026-12-08", 7, "2026-12-01", 7))
+    }
+
     @Test fun duplicateTitlesIgnoreCaseAndWhitespace() {
         assertEquals("MORNING   light", duplicateHabitTitle(listOf("Morning light", "  MORNING   light ")))
         assertEquals(null, duplicateHabitTitle(listOf("Morning light", "Evening light")))
@@ -163,6 +169,29 @@ class RunHabitsTest {
         assertTrue(loadRunHabits(db, "run-one").isEmpty())
         db.schemaQueries.attachHabitToRun("link", "run-one", "unrelated")
         assertEquals(listOf("Other"), loadRunHabits(db, "run-one").map { it.name })
+    }
+
+    @Test fun endedRunDatesStayEditableAfterStartingAnotherRun() {
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { driver ->
+            HabitDatabase.Schema.create(driver)
+            val db = HabitDatabase(driver)
+            db.schemaQueries.insertRun("first", "First", "2026-11-01", 7)
+            val run = db.schemaQueries.selectRunByUid("first").executeAsOne()
+            assertTrue(run.canLogOn("2026-11-07", "2026-11-07"))
+            assertFalse(run.canLogOn("2026-11-07", "2026-11-06"))
+            assertTrue(run.canLogOn("2026-11-05", "2026-11-08"))
+            assertFalse(run.canLogOn("2026-11-07", "2026-10-31"))
+
+            db.schemaQueries.stopRun("first")
+            db.schemaQueries.insertRun("next", "Next", "2026-11-08", 7)
+            val past = db.schemaQueries.selectRunByUid("first").executeAsOne()
+            assertEquals("next", db.currentRun()?.uid)
+            assertTrue(past.canLogOn("2026-11-01", "2026-11-08"))
+            assertTrue(past.canLogOn("2026-11-07", "2026-11-08"))
+            assertFalse(past.canLogOn("2026-10-31", "2026-11-08"))
+            assertFalse(past.canLogOn("2026-11-08", "2026-11-08"))
+            assertFalse(past.canLogOn("2026-11-05", "2026-11-06"))
+        }
     }
 
     @Test fun standaloneHabitsAreThoseOutsideEveryRun() {

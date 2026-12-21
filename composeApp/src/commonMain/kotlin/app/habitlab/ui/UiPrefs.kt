@@ -1,6 +1,7 @@
 package app.habitlab.ui
 
 import app.habitlab.db.HabitDatabase
+import app.habitlab.db.Run
 
 /** Device-local UI preferences, kept in sync_meta; these keys are never synced. */
 internal const val PREF_DENSE_LAYOUT = "ui_dense_layout"
@@ -42,6 +43,14 @@ internal fun HabitDatabase.isRunEnded(
     val days = run.duration_days.toInt()
     val end = addIsoDays(run.start_date, days - 1)
     return today > end
+}
+
+internal fun Run.canLogOn(
+    day: String,
+    today: String,
+): Boolean {
+    val end = addIsoDays(start_date, duration_days.toInt() - 1)
+    return day in start_date..minOf(end, today) && (status == "active" || today > end)
 }
 
 internal fun HabitDatabase.currentRun(today: String? = null): app.habitlab.db.Run? {

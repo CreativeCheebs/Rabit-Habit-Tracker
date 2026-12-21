@@ -66,6 +66,13 @@ internal const val SOURCE_YAML = 2
 
 private val LENGTH_CHOICES = listOf(7, 14, 21)
 
+internal fun runDatesOverlap(
+    start: String,
+    days: Int,
+    otherStart: String,
+    otherDays: Int,
+): Boolean = otherStart <= addIsoDays(start, days - 1) && start <= addIsoDays(otherStart, otherDays - 1)
+
 internal fun newHabitId(): String = "habit-${Random.nextLong().toULong().toString(16)}"
 
 private fun recurrenceCount(recurrence: String): Int = Regex("\\d+").find(recurrence)?.value?.toIntOrNull() ?: 1
@@ -237,6 +244,15 @@ internal fun RunBuilderPage(
         }
         if (!isValidRunDate(startDate)) {
             builderError = "Pick a valid start date."
+            return
+        }
+        val overlapping =
+            allRuns.firstOrNull {
+                it.uid != editRunUid &&
+                    runDatesOverlap(startDate, days, it.start_date, it.duration_days.toInt())
+            }
+        if (overlapping != null) {
+            builderError = "These dates overlap with ‘${overlapping.name}’. Choose dates outside that run."
             return
         }
         val runDays = days.toLong()
