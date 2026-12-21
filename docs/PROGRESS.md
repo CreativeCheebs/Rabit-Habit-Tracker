@@ -1,5 +1,11 @@
 # Habit Lab — progress log
 
+## Android 1.5.1 publication (2026-12-21)
+
+- Owner requested Android publication. Prepared version 1.5.1 (code 16); the release APK, JVM tests and ktlint passed. The unsigned APK reports the expected package and version. Three reviewers checked release metadata, user-facing text and verification requirements.
+- Signed with the existing release key and verified v2/v3 signatures and a certificate match with the published 1.5.0 APK. Uploaded `Rabit-1.5.1-release.apk` without overwrite; HTTP 200. The repository lists 1.5.1 code 16 as newest, and its APK SHA-256 matches the local artifact: `2983d1db6b99eca51572fb30e5bba6e7204332494c0c790ce315c6e2e02338a4`. No device install or update test was run.
+- Backed up TEST data to `~/HabitLab-sync-data-backup-20261221-android-151.tar.gz` and deployed the Android release-notes metadata to TEST 8788 as `habitlab-sync:android-151-20261221`. Health, disposable-account smoke and the isolated browser report check passed. Production web remains on the previously approved build; the added release-notes entry has not been deployed there.
+
 ## AI run export and overlap protection (2026-12-21)
 
 - Added copy/download reports on Android and web with run configuration, recorded daily results, optional notes, logged standalone habits, weekly assessments, rest days and assessed completion. Reports describe recorded activity and do not estimate automaticity. Completed weeks start at the run's first date; incomplete weeks are not assessed as missed.

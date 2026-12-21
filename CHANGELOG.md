@@ -10,6 +10,8 @@ All notable changes are documented here. Follow Keep a Changelog and Semantic Ve
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-21
+
 - Android and web can copy or download an AI-ready run report with configuration, daily results, optional notes and completion statistics. Reports count past unlogged scheduled opportunities as missed and assess weekly targets after each complete run week.
 - Run creation and editing reject overlapping dates. Sync conflicts preserve both runs and show a warning so they can be resolved in All runs. Weekly habits move to the rest section after their target is met.
 - Android lets you add or edit check-ins for dates within a completed run and open its habit stats. Reopen older completed runs from **All runs**.
