@@ -207,14 +207,14 @@ object ReskonFeeds {
         val linkedAny = rows.links.map { it.habitUid }.toSet()
         val linkedActive = rows.links.filter { it.runUid == active }.map { it.habitUid }.toSet()
         return rows.habits
-            .filter { !it.archived && (it.uid !in linkedAny || it.uid in linkedActive) }
+            .filter { !it.archived && !it.recurrenceType.startsWith("limit_") && (it.uid !in linkedAny || it.uid in linkedActive) }
             .sortedWith(compareBy({ it.group + it.title }, { it.uid }))
     }
 
     fun statesOn(rows: AccountRows, day: String): Map<String, String> =
         rows.checkIns.mapNotNull { (habit, days) -> days[day]?.let { habit to it } }.toMap()
 
-    private fun aliveHabits(rows: AccountRows): List<HabitRow> = rows.habits.filter { !it.archived }
+    private fun aliveHabits(rows: AccountRows): List<HabitRow> = rows.habits.filter { !it.archived && !it.recurrenceType.startsWith("limit_") }
 
     fun recurrenceLabel(habit: HabitRow): String =
         if (habit.recurrenceType == "interval") {
@@ -290,7 +290,7 @@ object ReskonFeeds {
             .map { it.habitUid }
             .toSet()
         val habits = rows.habits.asSequence()
-            .filter { !it.archived && it.uid in currentRunHabitUids }
+            .filter { !it.archived && !it.recurrenceType.startsWith("limit_") && it.uid in currentRunHabitUids }
             .distinctBy { it.uid }
             .sortedWith(compareBy({ it.group + it.title }, { it.uid }))
             .take(MAX_ITEMS)

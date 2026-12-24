@@ -222,6 +222,10 @@ internal fun RunBuilderPage(
     }
 
     fun copyYaml() {
+        if (drafts.any { it.negative }) {
+            builderError = "YAML supports positive habits only. Use the run report to share limits."
+            return
+        }
         val values =
             drafts.map { h ->
                 val n = recurrenceCount(h.recurrence)
@@ -270,7 +274,13 @@ internal fun RunBuilderPage(
             oldLinks.filter { it.habit_uid !in keep }.forEach { database.schemaQueries.deleteRunHabitRow(it.uid) }
             drafts.forEach { habit ->
                 val count = recurrenceCount(habit.recurrence).toLong()
-                val type = if (habit.recurrence.startsWith("Every ")) "interval" else "weekly"
+                val type =
+                    when {
+                        habit.dailyLimit -> "limit_daily"
+                        habit.negative -> "limit_weekly"
+                        habit.recurrence.startsWith("Every ") -> "interval"
+                        else -> "weekly"
+                    }
                 // Existing habits (this run's, a copied run's, attached or standalone) are edited in place for every run that uses them.
                 if (database.schemaQueries.selectHabitByUid(habit.uid()).executeAsOneOrNull() != null) {
                     database.schemaQueries.updateHabitDetails(habit.name, habit.group, habit.points.toLong(), type, count, habit.uid())
@@ -730,6 +740,7 @@ internal fun RunBuilderPage(
             }
         HabitSheet(
             initial = editingHabit,
+            typeLocked = editingHabit?.let { database.schemaQueries.selectHabitByUid(it.uid()).executeAsOneOrNull() } != null,
             groups = groups,
             onDone = { habit ->
                 val index = drafts.indexOfFirst { it.uid() == habit.uid() }
@@ -868,13 +879,13 @@ private fun PreviewCard(
             val runDays = run.duration_days.toInt()
             val end = addIsoDays(run.start_date, runDays - 1)
             val last = if (today < end) today else end
-            val percent = if (today < run.start_date) 0 else runCompletion(database, habits, run.start_date, last).percent
+            val completion = runCompletion(database, habits, run.start_date, last, today = today)
+            val percent = completion.percent
             val earned =
-                habits.sumOf { habit ->
-                    database.schemaQueries
-                        .selectCheckInsForHabit(habit.uid())
-                        .executeAsList()
-                        .count { it.state == "done" && it.day >= run.start_date && it.day <= last } * habit.points
+                if (habits.any { it.negative }) {
+                    "Good +${completion.earned} · Bad ${-completion.badPoints}"
+                } else {
+                    "${completion.earned} pts earned"
                 }
             val streak = if (database.currentRun(today)?.uid == run.uid) currentRunStreak(database, today) else 0
             val dayIndex = (0 until runDays).count { addIsoDays(run.start_date, it) <= today }
@@ -913,7 +924,7 @@ private fun PreviewCard(
             )
             SourceCard(
                 "$percent% so far",
-                if (hidePointsPref) "Run completion" else "$earned pts earned",
+                if (hidePointsPref) "Run completion" else earned,
                 LinePaths.CHART,
                 green.tint,
                 green.ink,
@@ -962,7 +973,7 @@ private fun PreviewCard(
                 maxLines = 1,
             )
         }
-        if (!hidePointsPref) Pill("${habit.points} pts", tone.tint, tone.ink)
+        if (!hidePointsPref) Pill(if (habit.negative) "−${habit.points} per slip" else "${habit.points} pts", tone.tint, tone.ink)
         LineIcon(LinePaths.CHEVRON_RIGHT, muted, size = 16.dp)
     }
 }

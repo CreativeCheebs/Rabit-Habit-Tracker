@@ -10,6 +10,11 @@ All notable changes are documented here. Follow Keep a Changelog and Semantic Ve
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+- Set daily or weekly limits for negative habits. Log slips and track bad points separately.
+- Existing habits and notes are preserved when upgrading.
+
 ## [1.5.2] - 2026-12-21
 
 - The AI run prompt uses a 1–10 impact-point scale and no longer suggests a limit on the number of habits.

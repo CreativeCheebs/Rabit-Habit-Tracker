@@ -565,3 +565,9 @@ pre.prompt{background:var(--bg);border:1.5px solid var(--field);border-radius:14
 .check .ic{transform:scale(.35);opacity:0;transition:transform .2s cubic-bezier(.3,1.5,.5,1),opacity .15s}
 .check.done .ic,.check.skipped .ic{transform:none;opacity:1}
 .check.pop{animation:checkpop .25s}
+
+.limit-row .hinfo{gap:4px;font-variant-numeric:tabular-nums}
+.limit-row strong{font-size:14px}
+.limit-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.limit-actions .btn,.sheet .segmented button{min-height:44px}
+.limit-actions .btn:first-child{background:var(--accent-soft);color:var(--accent)}

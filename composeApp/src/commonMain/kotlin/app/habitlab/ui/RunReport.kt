@@ -40,7 +40,8 @@ internal fun buildRunReport(
     lines += "Generated for $today. This is recorded activity, not a measurement of habit automaticity."
     lines += "Run: ${run.start_date} to $end; ${run.duration_days} days; ${run.status}."
     lines += "Configuration: ${linked.size} run habits; ${standalone.size} logged standalone habits."
-    lines += "Past unlogged scheduled days count as missed. Assessed completion includes only past days and complete seven-day run weeks."
+    lines +=
+        "Past unlogged positive scheduled days count as missed. Assessed completion includes only past days and complete seven-day run weeks."
     lines += "Partial logs are progress but are not full completions. Notes are ${if (includeNotes) "included" else "excluded"}."
     var allDone = 0
     var allPartial = 0
@@ -61,6 +62,18 @@ internal fun buildRunReport(
                 .toSet()
         val done = records.values.count { it.state == "done" }
         val partial = records.values.count { it.state == "partial" }
+        if (habit.negative) {
+            val periods = database.limitPeriods(habit, run.start_date, end, today)
+            allOpportunities += periods.count { it.closed }
+            allCompletedOpportunities += periods.count { it.met }
+            sections += "\n## ${habit.name} · ${habit.recurrence} · Bad points: −${periods.sumOf { it.count } * habit.points}"
+            periods.forEach { sections += "${it.start}: ${it.count} slips · ${it.status}" }
+            records.values.filter { it.slip_count > 0 }.forEach {
+                val note = if (includeNotes) it.comment.orEmpty() else ""
+                sections += "- ${it.day}: ${it.slip_count} slips $note"
+            }
+            return@forEach
+        }
         val skipped = records.values.count { it.state == "skipped" }
         allDone += done
         allPartial += partial

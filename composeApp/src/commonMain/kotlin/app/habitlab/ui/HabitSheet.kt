@@ -56,6 +56,7 @@ private const val DAY_LETTERS = "MTWTFSS"
 @Composable
 internal fun HabitSheet(
     initial: Habit?,
+    typeLocked: Boolean,
     groups: List<String>,
     onDone: (Habit) -> Unit,
     onRemove: (() -> Unit)?,
@@ -64,7 +65,18 @@ internal fun HabitSheet(
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var color by remember { mutableStateOf(initial?.color.orEmpty()) }
     var icon by remember { mutableStateOf(initial?.icon.orEmpty()) }
-    var mode by remember { mutableStateOf(if (initial?.recurrence?.startsWith("Every ") == true) INTERVAL else WEEKLY) }
+    var negative by remember { mutableStateOf(initial?.negative == true) }
+    var mode by remember {
+        mutableStateOf(
+            if (initial?.dailyLimit == true ||
+                initial?.recurrence?.startsWith("Every ") == true
+            ) {
+                INTERVAL
+            } else {
+                WEEKLY
+            },
+        )
+    }
     var count by remember {
         mutableIntStateOf(
             initial?.let { Regex("\\d+").find(it.recurrence)?.value?.toIntOrNull() } ?: 3,
@@ -77,14 +89,28 @@ internal fun HabitSheet(
     var newGroup by remember { mutableStateOf("") }
     var showIconPicker by remember { mutableStateOf(false) }
     val interval = mode == INTERVAL
-    val maxCount = if (interval) 365 else 7
-    val recurrence = if (interval) "Every $count days" else "$count days per week"
+    val maxCount =
+        if (negative) {
+            99
+        } else if (interval) {
+            365
+        } else {
+            7
+        }
+    val recurrence =
+        if (negative) {
+            schedule(if (interval) "limit_daily" else "limit_weekly", count.toLong())
+        } else if (interval) {
+            "Every $count days"
+        } else {
+            "$count days per week"
+        }
     val tone = palette.habitTone(color)
     val preview = Habit(name.ifBlank { "New habit" }, group, points, recurrence, initial?.iteration ?: "I", initial?.id ?: "", icon, color)
     val summary =
         buildString {
             append(scheduleLabel(recurrence))
-            if (!hidePointsPref) append(" · $points pts")
+            if (!hidePointsPref) append(if (negative) " · −$points per slip" else " · $points pts")
             append(" · $group")
         }
 
@@ -173,14 +199,40 @@ internal fun HabitSheet(
                 }
             }
 
-            SheetSection("How often") {
+            if (typeLocked) {
+                val label = if (negative) "Negative" else "Positive"
+                Text("$label habit · Type stays fixed to protect history.", color = muted)
+            } else {
+                SheetSection("Habit type") {
+                    SegmentedChoice(
+                        options = listOf("positive" to "Positive", "negative" to "Negative"),
+                        selected = if (negative) "negative" else "positive",
+                        onSelect = {
+                            if (negative != (it == "negative")) {
+                                negative = !negative
+                                mode = INTERVAL
+                                count = 1
+                            }
+                        },
+                    )
+                }
+            }
+            SheetSection(if (negative) "Maximum allowed" else "How often") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SegmentedChoice(
-                        options = listOf(WEEKLY to "Days per week", INTERVAL to "Every N days"),
+                        options =
+                            if (negative) {
+                                listOf(INTERVAL to "Daily", WEEKLY to "Weekly")
+                            } else {
+                                listOf(
+                                    WEEKLY to "Days per week",
+                                    INTERVAL to "Every N days",
+                                )
+                            },
                         selected = mode,
                         onSelect = {
                             mode = it
-                            if (it == WEEKLY) count = count.coerceIn(1, 7)
+                            if (!negative && it == WEEKLY) count = count.coerceIn(1, 7)
                         },
                     )
                     Stepper(
@@ -192,7 +244,9 @@ internal fun HabitSheet(
                         increaseLabel = "More",
                     ) {
                         Text(
-                            if (interval) {
+                            if (negative) {
+                                if (interval) "per day" else "per week"
+                            } else if (interval) {
                                 if (count == 1) "every day" else "days between"
                             } else {
                                 "days per week"
@@ -201,48 +255,56 @@ internal fun HabitSheet(
                             color = muted,
                         )
                     }
-                    val scheduleSummary =
-                        if (interval) {
-                            if (count == 1) "Due every day." else "Due every $count days."
-                        } else {
-                            "Do it on any $count ${if (count == 1) "day" else "days"} each week."
-                        }
-                    Row(
-                        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = scheduleSummary },
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        DAY_LETTERS.forEachIndexed { i, d ->
-                            val hit = if (interval) i % count == 0 else i < count
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(28.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (hit) tone.solid else palette.surfaceAlt)
-                                    .clearAndSetSemantics {},
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    d.toString(),
-                                    color = if (hit) tone.onSolid else muted,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                )
+                    if (negative) {
+                        Text(
+                            "Log each slip. Stay at or below the limit for 100% when the period ends. No log means zero slips.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted,
+                        )
+                    } else {
+                        val scheduleSummary =
+                            if (interval) {
+                                if (count == 1) "Due every day." else "Due every $count days."
+                            } else {
+                                "Do it on any $count ${if (count == 1) "day" else "days"} each week."
+                            }
+                        Row(
+                            Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = scheduleSummary },
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            DAY_LETTERS.forEachIndexed { i, d ->
+                                val hit = if (interval) i % count == 0 else i < count
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .height(28.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (hit) tone.solid else palette.surfaceAlt)
+                                        .clearAndSetSemantics {},
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        d.toString(),
+                                        color = if (hit) tone.onSolid else muted,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    )
+                                }
                             }
                         }
+                        Text(
+                            if (interval) {
+                                if (count == 1) "Due every day." else "Due every $count days. If you miss it, it stays due until done."
+                            } else {
+                                "Do it on any $count ${if (count == 1) "day" else "days"} each week. It shows as due until you hit the target."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted,
+                        )
                     }
-                    Text(
-                        if (interval) {
-                            if (count == 1) "Due every day." else "Due every $count days. If you miss it, it stays due until done."
-                        } else {
-                            "Do it on any $count ${if (count == 1) "day" else "days"} each week. It shows as due until you hit the target."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = muted,
-                    )
                 }
             }
 
-            SheetSection("Points each time") {
+            SheetSection(if (negative) "Bad points per slip" else "Points each time") {
                 Stepper(
                     value = points,
                     onChange = { points = it },
@@ -298,7 +360,7 @@ internal fun HabitSheet(
                             name.trim(),
                             group.ifBlank { "General" },
                             points.coerceAtLeast(0),
-                            if (interval) "Every ${count.coerceIn(1, 365)} days" else "${count.coerceIn(1, 7)} days per week",
+                            recurrence,
                             initial?.iteration ?: "I",
                             initial?.uid() ?: newHabitId(),
                             icon,

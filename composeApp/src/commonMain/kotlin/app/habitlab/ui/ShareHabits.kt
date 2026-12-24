@@ -57,6 +57,7 @@ internal data class CompletedRunShare(
     val completionPercent: Int,
     val impactPoints: Int,
     val daysLogged: Int,
+    val badPoints: Long? = null,
 )
 
 internal fun completedRunShare(
@@ -77,13 +78,14 @@ internal fun completedRunShare(
                 .toSet()
         if (habits.any { it.uid() in states }) daysLogged++
     }
-    val completion = runCompletion(database, habits, run.start_date, endDate)
+    val completion = runCompletion(database, habits, run.start_date, endDate, today = addIsoDays(endDate, 1))
     return CompletedRunShare(
         name = run.name,
         durationDays = days,
         completionPercent = completion.percent,
         impactPoints = completion.earned,
         daysLogged = daysLogged,
+        badPoints = completion.badPoints.takeIf { habits.any { it.negative } },
     )
 }
 
@@ -92,7 +94,11 @@ internal fun formatCompletedRunShare(summary: CompletedRunShare): String =
         appendLine("# ${summary.name} · Run completed")
         appendLine("Duration: ${summary.durationDays} days")
         appendLine("Completion: ${summary.completionPercent}%")
-        appendLine("Impact points: ${summary.impactPoints}")
+        if (summary.badPoints == null) {
+            appendLine("Impact points: ${summary.impactPoints}")
+        } else {
+            appendLine("Good points: +${summary.impactPoints} · Bad points: ${-summary.badPoints}")
+        }
         append("Days logged: ${summary.daysLogged} / ${summary.durationDays}")
     }
 
@@ -127,6 +133,7 @@ internal fun buildShareSnapshot(
     database: HabitDatabase,
     today: String,
     runUid: String? = null,
+    actualToday: String = today,
 ): ShareSnapshot? {
     val run = if (runUid == null) database.currentRun() else database.schemaQueries.selectRunByUid(runUid).executeAsOneOrNull()
     run ?: return null
@@ -153,13 +160,14 @@ internal fun buildShareSnapshot(
         offset + 1,
         today,
         habits
+            .filterNot { it.negative }
             .filter { !isIntervalRestDay(it.recurrence, today, doneDays[it.uid()].orEmpty()) || todayStates.containsKey(it.uid()) }
             .map { ShareHabit(it.name, todayStates[it.uid()]) },
         // Day: the shared habits listed above, weighted by impact points.
-        runCompletion(database, habits, today, today).percent,
+        runCompletion(database, habits, today, today, today = actualToday).percent,
         // Run so far: every habit in the run, matching the Runs screen for the selected day.
-        runCompletion(database, runHabits, run.start_date, today).percent,
-        runCompletion(database, runHabits, run.start_date, addIsoDays(run.start_date, days - 1), today).percent,
+        runCompletion(database, runHabits, run.start_date, today, today = actualToday).percent,
+        runCompletion(database, runHabits, run.start_date, addIsoDays(run.start_date, days - 1), today, actualToday).percent,
         days,
     )
 }
@@ -190,7 +198,7 @@ internal fun ShareHabitsPage(
     val selectedDate = if (run != null && selectedOffset >= 0) addIsoDays(run.start_date, selectedOffset) else today
     val snapshot =
         remember(database, selectedDate, selectedRunUid, revision) {
-            selectedRunUid?.let { buildShareSnapshot(database, selectedDate, it) }
+            selectedRunUid?.let { buildShareSnapshot(database, selectedDate, it, today) }
         }
     var settingsOpen by remember { mutableStateOf(false) }
     PlatformBackHandler(enabled = settingsOpen, onProgress = {}, onBack = { settingsOpen = false })
@@ -275,7 +283,13 @@ internal fun ShareHabitsPage(
                     Text("Run completed", style = MaterialTheme.typography.headlineSmall)
                     Text(completedRun.name, style = MaterialTheme.typography.titleMedium)
                     Text("${completedRun.durationDays} days · ${completedRun.completionPercent}% complete", color = muted)
-                    Text("${completedRun.impactPoints} impact points", color = green, style = MaterialTheme.typography.titleMedium)
+                    val points =
+                        if (completedRun.badPoints == null) {
+                            "${completedRun.impactPoints} impact points"
+                        } else {
+                            "Good +${completedRun.impactPoints} · Bad ${-completedRun.badPoints}"
+                        }
+                    Text(points, color = green, style = MaterialTheme.typography.titleMedium)
                     Text("${completedRun.daysLogged} / ${completedRun.durationDays} days logged", color = muted)
                     Card(colors = CardDefaults.cardColors(containerColor = surface)) {
                         Text(formatCompletedRunShare(completedRun), Modifier.fillMaxWidth().padding(16.dp))

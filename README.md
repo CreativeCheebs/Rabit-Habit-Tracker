@@ -24,6 +24,16 @@ Build a routine one day at a time. Rabit helps you plan a habit run, check in ea
 
 These screenshots show earlier builds; some controls and labels have since changed.
 
+## Track a negative habit
+
+In the run editor, add a habit, choose **Negative**, and set a daily or weekly maximum and the bad points per slip. The type stays fixed once saved so past check-ins keep their meaning.
+
+On **Today → Limits**, tap **Log slip** each time it happens, even twice on one day. Use **Undo** or **Remove one** to correct it. Quick Log only prompts for positive habits. You can leave a limit alone on days without slips.
+
+With a weekly maximum of one and three bad points per slip, zero slips or one slip earns 100% when the week ends. Two slips earns 0% for that week and records −6 bad points. Good points stay unchanged. Each complete week starts on the same weekday as the run. A short final week stays unassessed. Use **Export for AI** to include limits in a report. YAML supports positive habits only.
+
+Update all synced devices before using limits. Sync before switching devices. If two devices edit the same daily count offline, the latest edit wins.
+
 ## Get started
 
 **Android** — Install Rabit from your configured F-Droid repository or choose an APK from [GitHub Releases](https://github.com/CreativeCheebs/Rabit-Habit-Tracker/releases). The available versions may differ. Choose **Use offline** for a starter run.

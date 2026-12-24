@@ -26,6 +26,11 @@ try {
   await page.getByRole('button', { name: 'New habit' }).click();
   await page.locator('#habitEditName').fill('Server test habit');
   await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByRole('button', { name: 'New habit' }).click();
+  await page.locator('#habitEditName').fill('Limit trial');
+  await page.getByRole('button', { name: 'Negative', exact: true }).click();
+  await page.getByRole('button', { name: 'Weekly', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByRole('button', { name: 'Create run' }).click();
   await page.waitForFunction(() => document.querySelector('#syncLabel').textContent === 'Synced');
   await page.getByRole('button', { name: 'Edit run' }).click();
@@ -39,10 +44,16 @@ try {
     await page.locator('#runsBody button.check').first().click();
     await page.waitForFunction(() => document.querySelector('#syncLabel').textContent === 'Synced');
   }
+  for (const action of ['addSlip', 'addSlip', 'addSlip', 'removeSlip']) {
+    await page.locator(`[data-click="${action}"]`).click();
+    await page.waitForFunction(() => document.querySelector('#syncLabel').textContent === 'Synced');
+  }
   await page.context().close();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await login();
   assert.equal(await page.locator('#runsBody').getByText('Edited server habit').count(), 1);
   assert.match(await page.locator('#runsBody button.check').first().getAttribute('class'), /check done/);
-  console.log('PASS local server: registration, sign-in, creation, edit, check-in clear and re-log, sync and fresh-browser recovery');
+  assert.match(await page.locator('.limit-row').innerText(), /2 of 1 · Over limit/);
+  assert.match(await page.locator('.limit-total').innerText(), /Good \+1 · Bad −2/);
+  console.log('PASS local server: negative habit corrections,  registration, sign-in, creation, edit, check-in clear and re-log, sync and fresh-browser recovery');
 } finally { await browser.close(); }

@@ -1,0 +1,15 @@
+appId: app.habitlab.qa
+---
+# Disposable QA run with a daily limit of one named Takeout and no slips today.
+- launchApp
+- tapOn: Today
+- scrollUntilVisible:
+    element: "Log slip for Takeout"
+- tapOn: "Log slip for Takeout"
+- assertVisible: "1 of 1 .*Pending.*"
+- tapOn: "Log slip for Takeout"
+- assertVisible: "2 of 1 .*Over limit.*"
+- tapOn: "Undo"
+- assertVisible: "1 of 1 .*Pending.*"
+- tapOn: "Remove one slip for Takeout"
+- assertVisible: "0 of 1 .*Pending.*"

@@ -27,74 +27,7 @@ data class ExportResult(
     val upto: Long,
 )
 
-private enum class ColType { TEXT, INT, REAL }
-
-private data class Col(
-    val name: String,
-    val type: ColType,
-    val nullable: Boolean = false,
-)
-
 private fun Col.orDefault(value: Any?): Any? = value ?: if (nullable) null else defaultFor(this)
-
-private val tableCols: Map<String, List<Col>> =
-    mapOf(
-        "habit" to
-            listOf(
-                Col("uid", ColType.TEXT),
-                Col("title", ColType.TEXT),
-                Col("group_name", ColType.TEXT),
-                Col("iteration", ColType.INT),
-                Col("impact_points", ColType.INT),
-                Col("recurrence_type", ColType.TEXT),
-                Col("recurrence_value", ColType.INT),
-                Col("archived", ColType.INT),
-            ),
-        "run" to
-            listOf(
-                Col("uid", ColType.TEXT),
-                Col("name", ColType.TEXT),
-                Col("start_date", ColType.TEXT),
-                Col("duration_days", ColType.INT),
-                Col("status", ColType.TEXT),
-                Col("copied_from_uid", ColType.TEXT, nullable = true),
-            ),
-        "goal" to
-            listOf(
-                Col("uid", ColType.TEXT),
-                Col("description", ColType.TEXT),
-                Col("start_date", ColType.TEXT),
-                Col("target_date", ColType.TEXT, nullable = true),
-                Col("progress", ColType.REAL),
-            ),
-        "tracker" to
-            listOf(
-                Col("uid", ColType.TEXT),
-                Col("name", ColType.TEXT),
-                Col("unit", ColType.TEXT),
-                Col("cadence", ColType.TEXT),
-            ),
-        "run_habit" to listOf(Col("uid", ColType.TEXT), Col("run_uid", ColType.TEXT), Col("habit_uid", ColType.TEXT)),
-        "check_in" to
-            listOf(
-                Col("uid", ColType.TEXT),
-                Col("habit_uid", ColType.TEXT),
-                Col("day", ColType.TEXT),
-                Col("state", ColType.TEXT),
-                Col("comment", ColType.TEXT, nullable = true),
-            ),
-        "tracker_entry" to
-            listOf(
-                Col("uid", ColType.TEXT),
-                Col("tracker_uid", ColType.TEXT),
-                Col("recorded_at", ColType.TEXT),
-                Col("value", ColType.REAL),
-                Col("note", ColType.TEXT, nullable = true),
-            ),
-    )
-
-/** Parents before children so inserts never dangle. */
-private val tableOrder = listOf("habit", "run", "goal", "tracker", "run_habit", "check_in", "tracker_entry")
 
 /**
  * Field-level last-writer-wins: higher clock wins, then higher device id, then
@@ -186,7 +119,7 @@ internal fun HabitDatabase.readRowValues(
             }
         "check_in" ->
             schemaQueries.selectCheckInByUid(uid).executeAsOneOrNull()?.let {
-                build(listOf(it.uid, it.habit_uid, it.day, it.state, it.comment))
+                build(listOf(it.uid, it.habit_uid, it.day, it.state, it.comment, it.slip_count))
             }
         "goal" ->
             schemaQueries.selectGoalByUid(uid).executeAsOneOrNull()?.let {
@@ -238,6 +171,7 @@ private fun HabitDatabase.writeRowValues(
                 arg("day") as String,
                 arg("state") as String,
                 arg("comment") as String?,
+                arg("slip_count") as Long,
             )
         "goal" ->
             schemaQueries.upsertGoalRow(
@@ -355,7 +289,7 @@ fun applyChanges(
         db.setMeta("applying", "1")
         try {
             var maxClock = db.meta("clock")?.toLongOrNull() ?: 0L
-            for (table in tableOrder) {
+            for (table in tableCols.keys) {
                 for (change in changes.filter { it.table == table }) {
                     val cols = tableCols[table] ?: continue
                     for (stamp in change.stamps.values) {

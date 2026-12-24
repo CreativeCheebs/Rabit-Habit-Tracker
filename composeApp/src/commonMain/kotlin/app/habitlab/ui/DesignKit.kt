@@ -460,6 +460,7 @@ internal fun Modifier.dashedBorder(
 
 /** Weekly / interval schedule in the redesign's wording: "Every day", "3× a week", "Every 2 days". */
 internal fun scheduleLabel(recurrence: String): String {
+    if (recurrence.startsWith("Limit ")) return recurrence
     val n = Regex("\\d+").find(recurrence)?.value?.toIntOrNull() ?: return recurrence
     return if (recurrence.startsWith("Every ")) {
         if (n <= 1) "Every day" else "Every $n days"

@@ -274,7 +274,7 @@ private fun Application.syncModule() {
                         val increment = db.prepareStatement("UPDATE sync_counter SET seq=seq+1 WHERE id=1")
                         val nowMs = System.currentTimeMillis()
                         req.changes.forEach { row ->
-                            if (row.t !in setOf("habit", "run", "run_habit", "check_in", "goal", "tracker", "tracker_entry")) throw IllegalArgumentException("Unknown table ${row.t}")
+                            if (row.t !in tableCols) throw IllegalArgumentException("Unknown table ${row.t}")
                             val fields = row.v.entries.associate { it.key to it.value.toString() }.toMutableMap()
                             fields["_deleted"] = row.s["_deleted"]?.let { "true" } ?: "false"
                             val names = (fields.keys + row.s.keys).toSet()

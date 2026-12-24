@@ -375,13 +375,75 @@ function checkInsByDay(day) {
   for (const c of rows('check_in')) if (c.day === day) out[c.habit_uid] = c;
   return out;
 }
+const isLimit = (h) => h.recurrence_type === 'limit_daily' || h.recurrence_type === 'limit_weekly';
+const draftType = (h) => h.negative ? (h.interval ? 'limit_daily' : 'limit_weekly') : h.interval ? 'interval' : 'weekly';
+function limitPeriods(h, start, end, today) {
+  const width = h.recurrence_type === 'limit_daily' ? 1 : 7;
+  const counts = new Map(rows('check_in').filter(c => c.habit_uid === h.uid && c.day <= end && c.day <= today)
+    .map(c => [c.day, Number(c.slip_count) || 0]));
+  const periods = [];
+  for (let date = start; date <= end && date <= today; date = addDays(date, width)) {
+    let count = 0;
+    for (let i = 0; i < width; i++) count += counts.get(addDays(date, i)) || 0;
+    const last = addDays(date, width - 1);
+    const closed = last <= end && last < today;
+    const over = count > h.recurrence_value;
+    periods.push({ date, last, count, closed, met: closed && !over,
+      status: over ? 'Over limit' : closed ? '100% within limit' : 'Pending' });
+  }
+  return periods;
+}
+function limitScore(habits, run, today, earned, possible) {
+  let met = 0, bad = 0;
+  for (const h of habits.filter(isLimit)) {
+    const weight = Math.max(1, h.impact_points);
+    for (const p of limitPeriods(h, run.start_date, runEnd(run), today)) {
+      bad += p.count * h.impact_points;
+      if (p.closed) possible += weight;
+      if (p.met) met += weight;
+    }
+  }
+  return { bad, pct: possible ? Math.round(100 * (earned + met) / possible) : 0 };
+}
+function limitRow(h, day, c, canLog, editable) {
+  const run = runsUsingHabit(h.uid).find(r => r.start_date <= day && day <= runEnd(r));
+  const periods = limitPeriods(h, run?.start_date || weekStart(day), run ? runEnd(run) : todayLocal(), todayLocal());
+  const period = periods.find(p => p.date <= day && day <= p.last);
+  const closed = periods.filter(p => p.closed);
+  const daily = Number(c?.slip_count) || 0;
+  const action = (name, label) => `<button type="button" class="btn" data-click="${name}" data-a="${safeId(h.uid)}" data-b="${day}" aria-label="${label} · ${esc(h.title)}">${label}</button>`;
+  return `<div class="hrow limit-row"><div class="hinfo">
+    <span class="hname">${esc(h.title)}</span>
+    <span class="caption">${esc(recurrenceLabel(h))}<span class="pts"> · −${Number(h.impact_points)} per slip</span></span>
+    ${period ? `<strong role="status">${period.count} of ${Number(h.recurrence_value)} · ${period.status}</strong>
+      ${h.recurrence_type === 'limit_weekly' ? `<span class="caption">${daily} on this day</span>` : ''}` : ''}
+    ${closed.length ? `<span class="caption">Within limit · ${closed.filter(p => p.met).length}/${closed.length} ${h.recurrence_type === 'limit_daily' ? 'days' : 'weeks'}</span>` : ''}
+    ${canLog ? `<div class="limit-actions">${action('addSlip','Log slip')}${daily ? action('removeSlip','Remove one') : ''}</div>` : ''}
+    </div>${editable ? `<button class="icon-btn" data-click="openHabitEdit" data-a="${safeId(h.uid)}" aria-label="Edit ${esc(h.title)}">${svg('write', 16)}</button>` : ''}</div>`;
+}
+function adjustSlips(uid, day, delta) {
+  if (!canLogHabit(uid, day) || !isLimit(row('habit', uid).v)) return;
+  const prev = checkInSnapshot(uid, day);
+  const count = (prev?.slip_count || 0) + delta;
+  if (count < 0) return;
+  const key = checkInUid(uid, day);
+  if (!count) deleteRow('check_in', key);
+  else putRow('check_in', key, { uid: key, habit_uid: uid, day, state: 'skipped', slip_count: count });
+  const refresh = () => {
+    renderCurrent();
+    document.querySelector(`[data-click="addSlip"][data-a="${CSS.escape(uid)}"]`)?.focus();
+  };
+  refresh();
+  toast(`${habitTitle(uid)} · ${count} on this day`, () => { restoreCheckIn(uid, day, prev); refresh(); });
+}
 function recurrenceLabel(h) {
+  if (isLimit(h)) return `Limit ${Number(h.recurrence_value)} per ${h.recurrence_type === 'limit_daily' ? 'day' : 'week'}`;
   return h.recurrence_type === 'interval' ? `Every ${h.recurrence_value} day${h.recurrence_value === 1 ? '' : 's'}` : `${h.recurrence_value} days per week`;
 }
 function dueHabits(today, list) {
   const doneToday = new Set(Object.values(checkInsByDay(today)).filter((c) => c.state === 'done').map((c) => c.habit_uid));
   return list.filter((h) => {
-    if (doneToday.has(h.uid)) return false;
+    if (isLimit(h) || doneToday.has(h.uid)) return false;
     if (h.recurrence_type === 'interval') {
       const n = h.recurrence_value || 1;
       const recent = rows('check_in').filter((c) => c.habit_uid === h.uid && c.state === 'done')
@@ -400,7 +462,7 @@ function restingHabits(today, list) {
   const run = allRuns().find((r) => r.start_date <= today && today <= runEnd(r));
   const inRun = run && run.start_date <= today && today <= runEnd(run);
   const weekStart = inRun ? addDays(run.start_date, Math.floor(daysBetween(run.start_date, today) / 7) * 7) : '';
-  return list.filter((h) => !checkInsByDay(today)[h.uid] && (h.recurrence_type === 'interval'
+  return list.filter((h) => !isLimit(h) && !checkInsByDay(today)[h.uid] && (h.recurrence_type === 'interval'
     ? done.some((c) => c.habit_uid === h.uid && daysBetween(c.day, today) < (h.recurrence_value || 1))
     : inRun && done.filter((c) => c.habit_uid === h.uid && c.day >= weekStart).length >= (h.recurrence_value || 1)));
 }
@@ -738,8 +800,9 @@ async function refreshTokens() {
   } catch (e) { if (list.isConnected) list.textContent = e.message; }
 }
 /* Keep in step with docs/DECISIONS.md ("Waiting on you" and "Decided") and CHANGELOG.md. */
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const CHANGES = [
+  ['1.6.0', 'Set daily or weekly limits for negative habits. Log slips and track bad points separately.'],
   ['1.5.2', 'The AI run prompt uses a ten-point scale and no longer suggests a habit limit.'],
   ['1.5.1', 'Android: export runs for AI, avoid overlapping dates, and review completed runs.'],
   ['1.5.0', 'Progress counts any day with progress; Undo after every log; Simple Quick Log; reduce motion; opt-in phone reminders; QR sign-in.'],
@@ -1019,7 +1082,7 @@ function barChart(values, todayIdx) {
 /* ---------- Today (runs) ---------- */
 function earnedOn(habits, day) {
   const pts = {};
-  for (const h of habits) pts[h.uid] = h.impact_points;
+  for (const h of habits) pts[h.uid] = isLimit(h) ? 0 : h.impact_points;
   let total = 0;
   for (const c of Object.values(checkInsByDay(day))) {
     if (c.state === 'done' && pts[c.habit_uid]) total += pts[c.habit_uid];
@@ -1032,7 +1095,7 @@ function dayStatus(day, habits) {
   const resting = new Set(restingHabits(day, habits).map((h) => h.uid));
   let due = 0, done = 0, partial = 0;
   for (const h of habits) {
-    if (resting.has(h.uid)) continue;
+    if (isLimit(h) || resting.has(h.uid)) continue;
     const st = ci[h.uid] ? ci[h.uid].state : '';
     if (st === 'skipped') continue;
     due++;
@@ -1073,6 +1136,7 @@ function checkCircle(h, day, c, canLog) {
     : `<span class="check ${st} readonly" role="img" aria-label="${esc(label)}">${inner}</span>`;
 }
 function habitRow(h, day, c, canLog, editable) {
+  if (isLimit(h)) return limitRow(h, day, c, canLog, editable);
   const st = c ? safeState(c.state) || 'none' : 'none';
   const meta = st === 'skipped' ? (day === todayLocal() ? 'Skipped today' : 'Skipped') : habitMeta(h, day);
   return `<div class="hrow ${st}"><span class="itile" aria-hidden="true">${svg(groupIconKey(h.group_name), 22)}</span>
@@ -1085,7 +1149,7 @@ function habitRow(h, day, c, canLog, editable) {
 function groupedRows(list, day, canLog, editable) {
   const groups = new Map();
   for (const h of list) {
-    const g = h.group_name || 'General';
+    const g = isLimit(h) ? null : h.group_name || 'General';
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push(h);
   }
@@ -1093,7 +1157,7 @@ function groupedRows(list, day, canLog, editable) {
   let html = '';
   for (const [g, items] of groups) {
     const done = items.filter((h) => ci[h.uid] && (ci[h.uid].state === 'done' || ci[h.uid].state === 'partial')).length;
-    html += `<section class="hgroup"><div class="hgroup-head"><h2>${esc(g)}</h2><span>${done} of ${items.length} with progress</span></div>
+    html += `<section class="hgroup"><div class="hgroup-head"><h2>${esc(g ?? "Limits")}</h2><span>${g === null ? "Log slips only" : done + " of " + items.length + " with progress"}</span></div>
       <div class="hcard">${items.map((h) => habitRow(h, day, ci[h.uid], canLog, editable)).join('')}</div></section>`;
   }
   return html;
@@ -1169,14 +1233,18 @@ function checkInSnapshot(habitUid, day) {
   const key = liveCheckInKey(habitUid, day);
   if (!key) return null;
   const v = row('check_in', key).v;
-  return { state: v.state, comment: v.comment == null ? null : v.comment };
+  return { state: v.state, slip_count: Number(v.slip_count) || 0, comment: v.comment == null ? null : v.comment };
 }
 /** Puts a habit's check-in back to a snapshot: no snapshot clears it, otherwise state and note return. */
 function restoreCheckIn(habitUid, day, prev) {
   const key = liveCheckInKey(habitUid, day);
   if (!prev) { if (key) deleteRow('check_in', key); return; }
-  if (!key) { logCheckIn(habitUid, day, prev.state, prev.comment); return; }
-  const values = { state: prev.state };
+  if (!key) {
+    const uid = checkInUid(habitUid, day);
+    putRow('check_in', uid, { uid, habit_uid: habitUid, day, ...prev });
+    return;
+  }
+  const values = { state: prev.state, slip_count: prev.slip_count };
   if (prev.comment != null || row('check_in', key).v.comment != null) values.comment = prev.comment;
   putRow('check_in', key, values);
 }
@@ -1221,12 +1289,12 @@ function standaloneSection(day, title = 'Standalone habits') {
   return `<section class="hgroup standalone"><div class="hgroup-head"><h2>${esc(title)}</h2><span>Not in any run · always due</span></div>
     <div class="hcard">${list.map((h) => habitRow(h, day, ci[h.uid], day <= todayLocal(), true)).join('')}</div></section>${add}`;
 }
-function ringSvg(done, due, size) {
+function ringSvg(done, due, size, runPercent = false) {
   const r = size / 2 - 6, c = 2 * Math.PI * r, pct = due ? done / due : 0;
-  return `<div class="ring"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${done} of ${due} habits with progress">
+  return `<div class="ring"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${runPercent ? done + ' percent of run' : done + ' of ' + due + ' habits with progress'}">
     <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" class="ring-track" stroke-width="10"/>
     <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" class="ring-fill" stroke-width="10" stroke-linecap="round" pathLength="100" stroke-dasharray="${(pct * 100).toFixed(1)} 100" transform="rotate(-90 ${size / 2} ${size / 2})"/></svg>
-    <div class="ring-label" aria-hidden="true"><b>${done}/${due}</b><span>habits</span></div></div>`;
+    <div class="ring-label" aria-hidden="true"><b>${runPercent ? done + '%' : done + '/' + due}</b><span>${runPercent ? 'run' : 'habits'}</span></div></div>`;
 }
 function chartCards(perDay, todayIdx, rangeLabel, caption, burnHtml, burnKey) {
   return `<section class="card chart-card pts-card"><div class="card-head"><h2>Points per day</h2><span class="caption">${caption}</span></div>
@@ -1292,12 +1360,21 @@ function buildRunReport(run, today, includeNotes) {
     `Generated for ${today}. This is recorded activity, not a measurement of habit automaticity.`,
     `Run: ${run.start_date} to ${end}; ${run.duration_days} days; ${run.status}.`,
     `Configuration: ${linked.length} run habits; ${standalone.length} logged standalone habits.`,
-    'Past unlogged scheduled days count as missed. Assessed completion includes only past days and complete seven-day run weeks.',
+    'Past unlogged positive scheduled days count as missed. Assessed completion includes only past days and complete seven-day run weeks.',
     `Partial logs are progress but are not full completions. Notes are ${includeNotes ? 'included' : 'excluded'}.`];
   let totalDone = 0, totalPartial = 0, totalSkipped = 0, totalOpportunities = 0, totalCompleted = 0;
   const sections = [];
   for (const habit of linked.concat(standalone)) {
     const own = checks.filter((c) => c.habit_uid === habit.uid);
+    if (isLimit(habit)) {
+      const periods = limitPeriods(habit, run.start_date, end, today);
+      totalOpportunities += periods.filter(p => p.closed).length;
+      totalCompleted += periods.filter(p => p.met).length;
+      sections.push(`\n## ${habit.title} · ${recurrenceLabel(habit)} · Bad points: −${periods.reduce((s,p) => s + p.count, 0) * habit.impact_points}`,
+        ...periods.map(p => `${p.date}: ${p.count} slips · ${p.status}`),
+        ...own.filter(c => c.slip_count).map(c => `- ${c.day}: ${c.slip_count} slips${includeNotes && c.comment ? ' — note: ' + c.comment : ''}`));
+      continue;
+    }
     const byDay = new Map(own.map((c) => [c.day, c]));
     const done = own.filter((c) => c.state === 'done').length;
     const partial = own.filter((c) => c.state === 'partial').length;
@@ -1389,9 +1466,9 @@ function renderRuns() {
     perDay.push(e);
     earned += e;
     const restingIdsForDay = new Set(restingHabits(date, habits).map((h) => h.uid));
-    possible += habits.filter((h) => !restingIdsForDay.has(h.uid)).reduce((s, h) => s + h.impact_points, 0);
+    possible += habits.filter((h) => !restingIdsForDay.has(h.uid)).reduce((s, h) => s + (isLimit(h) ? 0 : h.impact_points), 0);
   }
-  const pct = possible ? Math.round((earned / possible) * 100) : 0;
+  const { pct, bad } = limitScore(habits, run, today, earned, possible);
   const st = dayStatus(day, habits);
   const doneCount = st.done + st.partial;
   const dayPts = earnedOn(habits, day);
@@ -1401,8 +1478,8 @@ function renderRuns() {
     : historyRunUid ? `Past run · ${fmtDay(run.start_date)} – ${fmtDay(endDay)}`
       : ended ? 'Run complete'
         : !isToday ? `Logging ${new Date(day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`
-          : !st.due ? 'Nothing due today'
-            : st.done === st.due ? 'Perfect day!' : '';
+          : !st.due ? (habits.some(isLimit) ? 'Only log slips' : 'Nothing due today')
+            : st.done === st.due ? (habits.some(isLimit) ? 'Positive habits done' : 'Perfect day!') : '';
   const eyebrow = `${esc(run.name)} · ${historyRunUid ? 'Stopped' : ended ? 'Completed' : `Day ${dayIdx} of ${dur}`}`;
   let bars = '';
   for (let i = 0; i < dur; i++) {
@@ -1415,7 +1492,7 @@ function renderRuns() {
     bars += `<span class="rday ${cls}${d === day ? ' sel' : ''}" title="${esc(fmtDay(d))}${cls === 'unlogged' ? ' \u00b7 Not logged' : ''}"></span>`;
   }
   const progress = runProgressCounts(run, habits, today);
-  const progressLine = progress.countedDays ? `${progress.progressDays} of ${progress.countedDays} ${progress.countedDays === 1 ? 'day' : 'days'} with progress` : 'Day one is yours to start';
+  const progressLine = habits.length && habits.every(isLimit) ? 'Limits this run' : progress.countedDays ? `${progress.progressDays} of ${progress.countedDays} ${progress.countedDays === 1 ? 'day' : 'days'} with progress` : 'Day one is yours to start';
   const actions = historyRunUid ? '<button type="button" class="btn surface" data-click="closeRunHistory">Back to current run</button>'
     : ended ? `<button type="button" class="btn primary" data-click="startNextRun" data-a="${safeId(run.uid)}">${svg('plus', 16)} Start next run</button>`
       : `<button type="button" class="btn surface" data-click="openEdit" data-a="${safeId(run.uid)}">${svg('write', 14)} Edit run</button>`;
@@ -1423,17 +1500,17 @@ function renderRuns() {
   const conflicts = everyRun.flatMap((r, i) => everyRun.slice(i + 1).filter((other) => r.start_date <= runEnd(other) && other.start_date <= runEnd(r)).map((other) => `${r.name} / ${other.name}`));
   const conflictWarning = conflicts.length ? `<section class="card"><h2>Run dates overlap</h2><p>Overlapping runs: ${conflicts.map(esc).join(', ')}. Choose Edit or Delete in All runs to resolve it.</p><button type="button" class="btn" data-click="openAllRuns">Review runs</button></section>` : '';
   body.innerHTML = `${conflictWarning}<section class="hero run-card" aria-label="${historyRunUid ? 'Past run' : 'Active run'}">
-    <div class="hero-top">${ringSvg(doneCount, st.due, 96)}
+    <div class="hero-top">${!st.due && habits.some(isLimit) ? ringSvg(pct, 100, 96, true) : ringSvg(doneCount, st.due, 96)}
       <div class="hero-text"><span class="run-label">${eyebrow}</span>
       <h2 class="hero-progress">${progressLine}</h2>
       ${headline ? `<span class="hero-status">${esc(headline)}</span>` : ''}
-      <span class="hero-meta"><span class="pts">+${dayPts} ${dayPts === 1 ? 'pt' : 'pts'} ${isToday ? 'today' : 'that day'} · </span>${pct}% of run so far<span class="pts run-total"> · ${earned} ${earned === 1 ? 'pt' : 'pts'} total</span>${readOnly ? ' · History is read-only' : ''}</span></div></div>
+      <span class="hero-meta"><span class="pts">+${dayPts} ${dayPts === 1 ? 'pt' : 'pts'} ${isToday ? 'today' : 'that day'} · </span>${pct}% of run so far<span class="pts ${habits.some(isLimit) ? "limit-total" : "run-total"}"> · ${habits.some(isLimit) ? `Good +${earned} · Bad ${bad ? '−' + bad : 0}` : earned + ' pts total'}</span>${readOnly ? ' · History is read-only' : ''}</span></div></div>
     <div class="run-days" role="img" aria-label="Run days: ${progressLine} so far, ${dur} in total. Days without a log show as not logged." style="--n:${dur}">${bars}</div>
     <div class="hero-actions">${actions}<button type="button" class="btn ghost" data-click="openRunReport">Export for AI</button><button type="button" class="btn ghost" data-click="openAllRuns">All runs</button></div></section>
     <div class="today-grid"><div class="today-main">
     ${visibleHabits.length ? groupedRows(visibleHabits, day, canLog, !readOnly) : `<div class="empty">${habits.length ? 'Every habit is resting on this day.' : 'This run has no habits yet. Use Edit run to add some.'}</div>`}
     ${restingBlock(resting, day, canLog, !readOnly)}
-    ${canLog ? '<p class="hint">Tap a circle: done → partial → skipped → clear.</p>' : ''}
+    ${canLog && habits.some(h => !isLimit(h)) ? '<p class="hint">Tap a circle: done → partial → skipped → clear.</p>' : ''}
     ${standaloneSection(day <= today ? day : today)}
     </div><aside class="today-side">
     ${started ? weekCard(day, run.start_date, lastDay, (d) => dayStatus(d, habits)) : ''}
@@ -1684,15 +1761,15 @@ function renderAnalytics() {
   for (const h of habits) (groups[h.group_name] = groups[h.group_name] || []).push(h);
   const stats = Object.entries(groups).map(([g, list]) => {
     const pts = {};
-    for (const h of list) pts[h.uid] = h.impact_points;
+    for (const h of list) pts[h.uid] = isLimit(h) ? 0 : h.impact_points;
     let earned = 0;
     for (let i = 0; i < elapsed; i++) {
       for (const c of Object.values(checkInsByDay(addDays(run.start_date, i)))) {
         if (c.state === 'done' && pts[c.habit_uid]) earned += pts[c.habit_uid];
       }
     }
-    const possible = list.reduce((s, h) => s + h.impact_points, 0) * elapsed;
-    return { g, earned, possible, pct: possible ? Math.round((earned / possible) * 100) : 0 };
+    const possible = list.reduce((s, h) => s + (isLimit(h) ? 0 : h.impact_points), 0) * elapsed;
+    return { g, earned, possible, ...limitScore(list, run, today, earned, possible) };
   });
   const maxP = Math.max(1, ...stats.map((s) => s.pct));
   let html = `<div class="ana-grid">
@@ -1781,7 +1858,7 @@ function blankHabit() {
   return { uid: null, name: '', group: 'General', points: 1, interval: false, count: 3 };
 }
 function rowToEditor(h) {
-  return { uid: h.uid, name: h.title, group: h.group_name, points: h.impact_points, interval: h.recurrence_type === 'interval', count: h.recurrence_value };
+  return { uid: h.uid, name: h.title, group: h.group_name, points: h.impact_points, negative: isLimit(h), interval: ['interval','limit_daily'].includes(h.recurrence_type), count: h.recurrence_value };
 }
 const isPresetLength = (d) => [7, 14, 21].includes(d);
 const clampDays = (d) => Math.min(Math.max(Number(d) || 21, 1), 365);
@@ -1831,6 +1908,7 @@ function openEdit(runUid) {
   showView('editor');
 }
 function scheduleText(h) {
+  if (h.negative) return `Limit ${Number(h.count)} per ${h.interval ? 'day' : 'week'}`;
   return h.interval ? (Number(h.count) === 1 ? 'every day' : `every ${h.count} days`) : `${h.count}× a week`;
 }
 const normName = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
@@ -1840,6 +1918,7 @@ function previewFacts(e) {
   const named = e.habits.filter((h) => (h.name || '').trim());
   let perWeek = 0, ptsWeek = 0;
   for (const h of named) {
+    if (h.negative) continue;
     const n = h.interval ? 7 / Math.max(1, Number(h.count) || 1) : Math.min(7, Math.max(1, Number(h.count) || 1));
     perWeek += n;
     ptsWeek += n * (Number(h.points) || 0);
@@ -1871,15 +1950,15 @@ function editorSlot(e) {
       const d = addDays(run.start_date, i);
       earned += earnedOn(habits, d);
       const restingIds = new Set(restingHabits(d, habits).map((h) => h.uid));
-      possible += habits.filter((h) => !restingIds.has(h.uid)).reduce((s, h) => s + h.impact_points, 0);
+      possible += habits.filter((h) => !restingIds.has(h.uid)).reduce((s, h) => s + (isLimit(h) ? 0 : h.impact_points), 0);
     }
-    const pct = possible ? Math.round((earned / possible) * 100) : 0;
+    const { pct, bad } = limitScore(habits, run, today, earned, possible);
     const streak = currentStreak(today);
     const shared = e.habits.filter((h) => h.uid && runsUsingHabit(h.uid).length > 1).length;
     return `<section class="ed-block" aria-labelledby="slotTitle"><h2 id="slotTitle" class="sec-title">This run so far</h2>
       <div class="source-grid">
       <div class="source-card stat"><span class="stile tile-copy">${svg('cal', 18)}</span><span class="st-title">${elapsed ? `Day ${elapsed} of ${dur}` : 'Not started'}</span><span class="st-sub">Started ${esc(fmtDay(run.start_date))}</span></div>
-      <div class="source-card stat"><span class="stile tile-scratch">${svg('chart', 18)}</span><span class="st-title">${pct}% so far</span><span class="st-sub pts">${earned} pts earned</span></div>
+      <div class="source-card stat"><span class="stile tile-scratch">${svg('chart', 18)}</span><span class="st-title">${pct}% so far</span><span class="st-sub pts">${habits.some(isLimit) ? `Good +${earned} · Bad ${bad ? '−' + bad : 0}` : earned + " pts earned"}</span></div>
       <div class="source-card stat"><span class="stile tile-streak">${svg('flame', 18)}</span><span class="st-title">${streak}-day streak</span><span class="st-sub">${habits.length} habit${habits.length === 1 ? '' : 's'} in this run</span></div></div>
       <p class="note">${svg('info', 16)}<span>Your check-ins are kept. Editing a habit updates every run that uses it${shared ? ` — ${shared} of these ${shared === 1 ? 'is' : 'are'} shared with other runs` : ''}.</span></p></section>`;
   }
@@ -1921,7 +2000,7 @@ function draftRow(h, i, dupKey) {
   const name = (h.name || '').trim() || 'Unnamed habit';
   return `<div class="hrow draft${isDup ? ' dup' : ''}"><span class="itile" aria-hidden="true">${svg(groupIconKey(h.group), 22)}</span>
     <div class="hinfo"><span class="hname">${esc(name)}</span><span class="hmeta">${isDup ? 'Same name as another habit' : `${esc(h.group || 'General')} · ${esc(scheduleText(h))}`}</span></div>
-    <span class="pts-pill pts">${Number(h.points) || 0} pts</span>
+    <span class="pts-pill pts">${h.negative ? "−" : ""}${Number(h.points) || 0} ${h.negative ? "per slip" : "pts"}</span>
     <button type="button" class="btn small" data-click="editDraft" data-a="${i}" aria-label="Edit ${esc(name)}">Edit ${svg('next', 14)}</button></div>`;
 }
 function renderEditor() {
@@ -2025,7 +2104,7 @@ function saveDraftHabit(h) {
   const values = {
     title: h.name.trim(), group_name: (h.group || '').trim() || 'General',
     impact_points: Math.max(0, Number(h.points) || 0),
-    recurrence_type: h.interval ? 'interval' : 'weekly',
+    recurrence_type: draftType(h),
     recurrence_value: Math.max(1, Number(h.count) || 1),
   };
   if (!h.uid) putRow('habit', uid, { uid, ...values, iteration: 1, archived: 0 });
@@ -2067,6 +2146,7 @@ function createRun() {
   showView('runs');
 }
 function downloadRunYaml() {
+  if (editor.habits.some(h => h.negative)) return toast('YAML supports positive habits only. Use the run report to share limits.');
   const e = editor;
   const habits = e.habits.filter((h) => (h.name || '').trim());
   if (!habits.length) { toast('Add at least one named habit before exporting.'); return; }
@@ -2142,6 +2222,7 @@ function openHabitSheet(target) {
   const opener = document.activeElement;
   const groups = [...new Set(rows('habit').filter((h) => !h.archived).map((h) => h.group_name || 'General')
     .concat(editor ? editor.habits.map((h) => h.group || 'General') : []))].sort().slice(0, 10);
+  let negative = !!src.negative;
   let kind = src.interval ? 'interval' : 'weekly';
   const dialog = document.createElement('dialog');
   dialog.className = 'sheet';
@@ -2153,7 +2234,10 @@ function openHabitSheet(target) {
     ${target.kind === 'habit' ? '<p class="caption">Changes apply everywhere this habit is used. Check-ins are kept.</p>' : ''}
     ${target.kind === 'standalone' ? '<p class="caption">Standalone habits are not in any run. They always appear, and count toward a run once attached to one.</p>' : ''}
     <div class="fld"><label for="habitEditName">Name</label><input class="field" id="habitEditName" required maxlength="200" autocomplete="off" value="${esc(src.name)}"></div>
-    <fieldset class="fld"><legend>How often</legend>
+    ${src.uid ? `<p class="caption">${negative ? 'Negative' : 'Positive'} habit · Type stays fixed to protect history.</p>` : `<fieldset class="fld"><legend>Habit type</legend>
+      <div class="segmented"><button type="button" data-mode="positive">Positive</button><button type="button" data-mode="negative">Negative</button></div>
+    </fieldset>`}
+    <fieldset class="fld"><legend id="scheduleTitle">How often</legend>
       <div class="segmented" role="group" aria-label="Schedule type"><button type="button" data-kind="weekly">Days per week</button><button type="button" data-kind="interval">Every N days</button></div>
       <div class="stepper"><button type="button" class="step" data-for="habitEditCount" data-d="-1" aria-label="Fewer">${svg('minus', 18)}</button>
         <input class="field num" id="habitEditCount" type="number" min="1" step="1" required value="${Math.max(1, Number(src.count) || 1)}">
@@ -2175,7 +2259,12 @@ function openHabitSheet(target) {
   const q = (sel) => dialog.querySelector(sel);
   const nameEl = q('#habitEditName'), countEl = q('#habitEditCount'), pointsEl = q('#habitEditPoints'), groupEl = q('#habitEditGroup');
   const refresh = () => {
-    countEl.max = kind === 'weekly' ? '7' : '365';
+    dialog.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.mode === 'negative') === negative)));
+    q('#scheduleTitle').textContent = negative ? 'Maximum allowed' : 'How often';
+    q('[data-kind="interval"]').textContent = negative ? 'Daily' : 'Every N days';
+    q('[data-kind="weekly"]').textContent = negative ? 'Weekly' : 'Days per week';
+    q('label[for="habitEditPoints"]').textContent = negative ? 'Bad points per slip' : 'Points each time';
+    countEl.max = negative ? '99' : kind === 'weekly' ? '7' : '365';
     countEl.setAttribute('aria-label', kind === 'weekly' ? 'Days per week' : 'Repeat every N days');
     const n = Math.max(1, Math.round(Number(countEl.value) || 1));
     dialog.querySelectorAll('[data-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === kind)));
@@ -2186,6 +2275,14 @@ function openHabitSheet(target) {
     q('#sheetPreview').innerHTML = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => `<span class="${(kind === 'interval' ? i % n === 0 : i < n) ? 'hit' : ''}">${d}</span>`).join('');
     const group = groupEl.value.trim() || 'General';
     q('#sheetSummary').innerHTML = `${esc(kind === 'interval' ? (n === 1 ? 'Every day' : `Every ${n} days`) : `${n}× a week`)}<span class="pts"> · ${Math.max(0, Number(pointsEl.value) || 0)} pts</span> · ${esc(group)}`;
+    q('#sheetPreview').hidden = negative;
+    if (negative) {
+      const unit = kind === 'weekly' ? 'week' : 'day';
+      countEl.setAttribute('aria-label', 'Maximum per ' + unit);
+      q('#sheetUnit').textContent = 'per ' + unit;
+      q('#sheetHelper').textContent = 'Log each slip. Stay at or below the limit for 100% when the period ends. No log means zero slips.';
+      q('#sheetSummary').innerHTML = `Limit ${n} per ${unit}<span class="pts"> · −${Math.max(0, Number(pointsEl.value) || 0)} per slip</span>`;
+    }
     q('#sheetIcon').innerHTML = svg(groupIconKey(group), 30);
     dialog.querySelectorAll('[data-group]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.group === group)));
   };
@@ -2195,6 +2292,13 @@ function openHabitSheet(target) {
     const back = opener && opener.isConnected ? opener : document.querySelector(restoreSel);
     if (back) back.focus();
   });
+  dialog.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
+    if (negative === (b.dataset.mode === 'negative')) return;
+    negative = !negative;
+    kind = 'interval';
+    countEl.value = '1';
+    refresh();
+  }));
   dialog.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.kind; refresh(); }));
   dialog.querySelectorAll('.step').forEach((b) => b.addEventListener('click', () => {
     const input = q('#' + b.dataset.for);
@@ -2218,18 +2322,18 @@ function openHabitSheet(target) {
     if (!name) { error.textContent = 'Name the habit first.'; nameEl.focus(); return; }
     const draft = {
       name, group: groupEl.value.trim() || 'General', points: Math.max(0, Math.round(Number(pointsEl.value) || 0)),
-      interval: kind === 'interval', count: Math.max(1, Math.round(Number(countEl.value) || 1)),
+      negative, interval: kind === 'interval', count: Math.max(1, Math.round(Number(countEl.value) || 1)),
     };
     if (target.kind === 'habit') {
       const uid = target.uid;
       const duplicate = runsUsingHabit(uid).some((run) => duplicateHabitName(habitsForRun(run.uid).map((habit) => ({ name: habit.uid === uid ? name : habit.title }))));
       if (duplicate) { error.textContent = 'A habit with this name already exists in a run that uses it.'; return; }
-      putRow('habit', uid, { title: name, group_name: draft.group, impact_points: draft.points, recurrence_type: draft.interval ? 'interval' : 'weekly', recurrence_value: draft.count });
+      putRow('habit', uid, { title: name, group_name: draft.group, impact_points: draft.points, recurrence_type: draftType(draft), recurrence_value: draft.count });
       renderCurrent();
       toast('Habit saved.');
     } else if (target.kind === 'standalone') {
       const uid = `h-${slug(name)}-${randHex(2)}`;
-      putRow('habit', uid, { uid, title: name, group_name: draft.group, iteration: 1, impact_points: draft.points, recurrence_type: draft.interval ? 'interval' : 'weekly', recurrence_value: draft.count, archived: 0 });
+      putRow('habit', uid, { uid, title: name, group_name: draft.group, iteration: 1, impact_points: draft.points, recurrence_type: draftType(draft), recurrence_value: draft.count, archived: 0 });
       restoreSel = `[data-click="openHabitEdit"][data-a="${CSS.escape(uid)}"]`;
       renderCurrent();
       toast('Standalone habit added.');
@@ -2267,6 +2371,8 @@ Object.defineProperties(window, {
  * CSP can forbid them. Markup carries data-click / data-input / data-change.
  */
 const ACTIONS = {
+  addSlip: (a, b) => adjustSlips(a, b, 1),
+  removeSlip: (a, b) => adjustSlips(a, b, -1),
   cycleCheck: (a, b) => cycleCheck(a, b),
   pickDay: (a) => selectDay(a),
   weekShift: (a) => shiftSelectedDay(Number(a)),

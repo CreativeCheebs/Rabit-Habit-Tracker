@@ -22,6 +22,7 @@ kotlin {
         }
     }
     sourceSets {
+        commonMain { kotlin.srcDir("../sync-server/src/shared/kotlin") }
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)
@@ -66,8 +67,8 @@ android {
         applicationId = "app.habitlab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.5.2"
+        versionCode = 18
+        versionName = "1.6.0"
     }
     buildTypes {
         create("qa") {
@@ -81,4 +82,11 @@ compose.resources {
     packageOfResClass = "app.habitlab.resources"
     publicResClass = false
 }
-sqldelight { databases { create("HabitDatabase") { packageName.set("app.habitlab.db") } } }
+sqldelight {
+    databases {
+        create("HabitDatabase") {
+            packageName.set("app.habitlab.db")
+            schemaOutputDirectory.set(file("src/commonMain/sqldelight/databases"))
+        }
+    }
+}

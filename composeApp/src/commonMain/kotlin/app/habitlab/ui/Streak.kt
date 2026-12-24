@@ -147,7 +147,7 @@ internal fun currentRunStreak(
         }
     }
     val pairs =
-        habits.map {
+        habits.filterNot { it.recurrence_type.startsWith("limit_") }.map {
             it.uid to
                 if (it.recurrence_type == "interval") "Every ${it.recurrence_value} days" else "${it.recurrence_value} days per week"
         }

@@ -1467,7 +1467,7 @@ internal fun swipeActionContent(action: QuickSwipeAction): androidx.compose.ui.g
                     }.map { it.habit_uid }
                     .toSet()
             runHabits.filter { habit ->
-                if (habit.uid() in completed) {
+                if (habit.negative || habit.uid() in completed) {
                     false
                 } else if (habit.recurrence.startsWith("Every ")) {
                     val interval = Regex("\\d+").find(habit.recurrence)?.value?.toIntOrNull() ?: 1

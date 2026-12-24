@@ -1,7 +1,7 @@
 CREATE TABLE habit (uid TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, group_name TEXT NOT NULL DEFAULT 'General', iteration INTEGER NOT NULL DEFAULT 1, impact_points INTEGER NOT NULL DEFAULT 1, recurrence_type TEXT NOT NULL, recurrence_value INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE run (uid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, start_date TEXT NOT NULL, duration_days INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', copied_from_uid TEXT);
 CREATE TABLE run_habit (uid TEXT NOT NULL PRIMARY KEY, run_uid TEXT NOT NULL REFERENCES run(uid), habit_uid TEXT NOT NULL REFERENCES habit(uid));
-CREATE TABLE check_in (uid TEXT NOT NULL PRIMARY KEY, habit_uid TEXT NOT NULL REFERENCES habit(uid), day TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('done', 'partial', 'skipped')), comment TEXT, UNIQUE(habit_uid, day));
+CREATE TABLE check_in (uid TEXT NOT NULL PRIMARY KEY, habit_uid TEXT NOT NULL REFERENCES habit(uid), day TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('done', 'partial', 'skipped')), comment TEXT, slip_count INTEGER NOT NULL DEFAULT 0, UNIQUE(habit_uid, day));
 CREATE TABLE goal (uid TEXT NOT NULL PRIMARY KEY, description TEXT NOT NULL, start_date TEXT NOT NULL, target_date TEXT, progress REAL NOT NULL DEFAULT 0);
 CREATE TABLE tracker (uid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, unit TEXT NOT NULL, cadence TEXT NOT NULL);
 CREATE TABLE tracker_entry (uid TEXT NOT NULL PRIMARY KEY, tracker_uid TEXT NOT NULL REFERENCES tracker(uid), recorded_at TEXT NOT NULL, value REAL NOT NULL, note TEXT);
@@ -42,6 +42,8 @@ attachHabitToRun:
 INSERT OR IGNORE INTO run_habit(uid, run_uid, habit_uid) VALUES (?, ?, ?);
 insertCheckIn:
 INSERT OR IGNORE INTO check_in(uid, habit_uid, day, state, comment) VALUES (?, ?, ?, ?, ?);
+updateSlipCount:
+UPDATE check_in SET slip_count = ? WHERE uid = ?;
 updateCheckIn:
 -- A null comment keeps the existing note, so re-logging a day never erases it.
 UPDATE check_in SET state = ?, comment = COALESCE(?, comment) WHERE habit_uid = ? AND day = ?;
@@ -80,7 +82,7 @@ INSERT OR REPLACE INTO run(uid, name, start_date, duration_days, status, copied_
 upsertRunHabitRow:
 INSERT OR REPLACE INTO run_habit(uid, run_uid, habit_uid) VALUES (?, ?, ?);
 upsertCheckInRow:
-INSERT OR REPLACE INTO check_in(uid, habit_uid, day, state, comment) VALUES (?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO check_in(uid, habit_uid, day, state, comment, slip_count) VALUES (?, ?, ?, ?, ?, ?);
 upsertGoalRow:
 INSERT OR REPLACE INTO goal(uid, description, start_date, target_date, progress) VALUES (?, ?, ?, ?, ?);
 upsertTrackerRow:

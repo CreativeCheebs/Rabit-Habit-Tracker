@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,12 +65,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -77,8 +78,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -142,9 +143,11 @@ internal fun isIntervalRestDay(
 internal data class RunCompletion(
     val earned: Int,
     val possible: Int,
+    val metWeight: Int = 0,
+    val badPoints: Long = 0,
 ) {
     /** Rounded to the nearest whole percent, matching the browser app's run card. */
-    val percent: Int get() = if (possible <= 0) 0 else ((earned * 200L + possible) / (2L * possible)).toInt()
+    val percent: Int get() = if (possible <= 0) 0 else (((earned + metWeight) * 200L + possible) / (2L * possible)).toInt()
 }
 
 /**
@@ -160,6 +163,7 @@ internal fun runCompletion(
     fromDate: String,
     toDate: String,
     checkInsThrough: String = toDate,
+    today: String = checkInsThrough,
 ): RunCompletion {
     if (habits.isEmpty() || toDate < fromDate) return RunCompletion(0, 0)
     val doneDays =
@@ -174,6 +178,19 @@ internal fun runCompletion(
         }
     var earned = 0
     var possible = 0
+    var metWeight = 0
+    var badPoints = 0L
+    val positive = habits.filterNot { it.negative }
+    habits.filter { it.negative }.forEach { habit ->
+        val forecast = toDate > checkInsThrough
+        val through = if (forecast) toDate else today
+        database.limitPeriods(habit, fromDate, toDate, through).forEach {
+            if (it.start <= checkInsThrough) badPoints += it.count * habit.points
+            val weight = habit.points.coerceAtLeast(1)
+            if (it.closed || (forecast && it.end <= toDate)) possible += weight
+            if (it.met && it.end <= checkInsThrough && it.end < today) metWeight += weight
+        }
+    }
     var date = fromDate
     while (date <= toDate) {
         val states =
@@ -182,7 +199,7 @@ internal fun runCompletion(
                 .executeAsList()
                 .filter { it.day <= checkInsThrough }
                 .associate { it.habit_uid to it.state }
-        habits.forEach { habit ->
+        positive.forEach { habit ->
             val logged = states.containsKey(habit.uid())
             if (logged || !isIntervalRestDay(habit.recurrence, date, doneDays[habit.uid()].orEmpty())) {
                 possible += habit.points
@@ -191,7 +208,7 @@ internal fun runCompletion(
         }
         date = addIsoDays(date, 1)
     }
-    return RunCompletion(earned, possible)
+    return RunCompletion(earned, possible, metWeight, badPoints)
 }
 
 internal fun app.habitlab.db.Habit.toUiHabit(database: HabitDatabase): Habit =
@@ -199,7 +216,7 @@ internal fun app.habitlab.db.Habit.toUiHabit(database: HabitDatabase): Habit =
         title,
         group_name,
         impact_points.toInt(),
-        if (recurrence_type == "interval") "Every $recurrence_value days" else "$recurrence_value days per week",
+        schedule(recurrence_type, recurrence_value),
         romanNumeral(iteration.toInt()),
         uid,
         database.habitIcon(uid),
@@ -302,7 +319,11 @@ internal fun HabitDatabase.restoreCheckIn(
                 } else {
                     freshCheckInUid(habitUid, date)
                 }
-            schemaQueries.upsertCheckInRow(uid, habitUid, date, snapshot.state, snapshot.comment)
+            if (current?.uid == snapshot.uid && snapshot.slip_count > 0) {
+                schemaQueries.updateSlipCount(snapshot.slip_count, uid)
+            } else {
+                schemaQueries.upsertCheckInRow(uid, habitUid, date, snapshot.state, snapshot.comment, snapshot.slip_count)
+            }
         }
     }
 }
@@ -465,11 +486,14 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
         }
     val runEnd = addIsoDays(runStart, runDays - 1)
     val isUpcoming = today < runStart
-    val completionPercent =
+    val completion =
         remember(database, revision, habits, today, latestRun) {
-            runCompletion(database, habits, runStart, if (today < runEnd) today else runEnd).percent
+            runCompletion(database, habits, runStart, minOf(today, runEnd), today = today)
         }
-    val habitPairs = remember(habits) { habits.map { it.uid() to it.recurrence } }
+    val completionPercent = completion.percent
+    val limits = habits.filter { it.negative }
+    val positives = habits.filterNot { it.negative }
+    val habitPairs = remember(habits) { positives.map { it.uid() to it.recurrence } }
     val daySummaries =
         remember(records, completedDays, habitPairs) {
             (0 until runDays).map { daySummary(habitPairs, addIsoDays(runStart, it), records, completedDays) }
@@ -486,7 +510,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
         }
     val selectedDate = addIsoDays(runStart, selectedOffset)
     val (notDue, due) =
-        habits.partition { habit ->
+        positives.partition { habit ->
             val selectedWeekStart = addIsoDays(runStart, (selectedOffset / 7) * 7)
             val weeklyTarget = Regex("\\d+").find(habit.recurrence)?.value?.toIntOrNull() ?: 1
             val weeklyRest =
@@ -495,7 +519,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
             records[selectedDate]?.containsKey(habit.uid()) != true &&
                 (weeklyRest || isIntervalRestDay(habit.recurrence, selectedDate, completedDays[habit.uid()].orEmpty()))
         }
-    val pointsToday = habits.filter { records[today]?.get(it.uid()) == "done" }.sumOf { it.points }
+    val pointsToday = positives.filter { records[today]?.get(it.uid()) == "done" }.sumOf { it.points }
     val canLog = latestRun.canLogOn(selectedDate, today)
 
     fun stateFor(
@@ -602,6 +626,7 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
                 runProgress = progress,
                 pointsToday = pointsToday,
                 completionPercent = completionPercent,
+                hasLimits = limits.isNotEmpty(),
                 daysLogged = daysLogged,
                 elapsed = elapsed,
                 daySummaries = daySummaries,
@@ -672,6 +697,17 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
         if (habits.isEmpty()) {
             item(key = "no-habits") { Text("This run has no habits.", color = muted, style = MaterialTheme.typography.bodyMedium) }
         }
+        if (limits.isNotEmpty()) {
+            item(key = "limits") {
+                val totals = if (hidePointsPref) "" else "Good +${completion.earned} · Bad ${-completion.badPoints}"
+                GroupSection("Limits", totals) {
+                    limits.forEachIndexed { index, habit ->
+                        if (index > 0) RowDivider()
+                        LimitRow(database, habit, runStart, runEnd, selectedDate, today, canLog, onLocalChange, onUndoable)
+                    }
+                }
+            }
+        }
         val groups = due.groupBy { if (groupHabits) it.group else "Habits" }
         groups.forEach { (group, inGroup) ->
             item(key = "group-$group") {
@@ -711,10 +747,10 @@ private val SCREEN_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.d
                 StandaloneSection(database, standalone, today, dense, openStandaloneHabit, onLocalChange, onUndoable)
             }
         }
-        if (!hidePointsPref) item(key = "points-chart") { PointsPerDayCard(pointsPerRunDay, habits.sumOf { it.points }) }
-        if (!hidePointsPref) {
+        if (!hidePointsPref && positives.isNotEmpty()) {
+            item(key = "points-chart") { PointsPerDayCard(pointsPerRunDay, positives.sumOf { it.points }) }
             val chartElapsed = (0 until runDays).count { addIsoDays(runStart, it) <= today }
-            item(key = "burnup-chart") { PointsBurnupCard(pointsPerRunDay, chartElapsed, habits.sumOf { it.points }) }
+            item(key = "burnup-chart") { PointsBurnupCard(pointsPerRunDay, chartElapsed, positives.sumOf { it.points }) }
         }
     }
 }
@@ -846,6 +882,7 @@ internal fun longDateLabel(date: String): String =
     runProgress: RunProgress,
     pointsToday: Int,
     completionPercent: Int,
+    hasLimits: Boolean,
     daysLogged: Int,
     elapsed: Int,
     daySummaries: List<DaySummary>,
@@ -858,8 +895,9 @@ internal fun longDateLabel(date: String): String =
     onOpenRuns: () -> Unit,
     onStartNextRun: (() -> Unit)?,
 ) {
+    val showRun = isEnded || (hasLimits && today.due == 0)
     val progress =
-        if (isEnded) {
+        if (showRun) {
             completionPercent / 100f
         } else if (today.due == 0) {
             0f
@@ -877,6 +915,8 @@ internal fun longDateLabel(date: String): String =
         when {
             isEnded -> "Run complete"
             isUpcoming -> "Starts ${shortDate(startDate)}"
+            hasLimits && today.due == 0 -> "Only log slips"
+            hasLimits && today.allDone -> "Positive habits done"
             today.due == 0 -> "Rest day — nothing due"
             today.allDone -> "Perfect day!"
             else -> null
@@ -904,7 +944,7 @@ internal fun longDateLabel(date: String): String =
                 modifier =
                     Modifier.semantics(mergeDescendants = true) {
                         contentDescription =
-                            if (isEnded) {
+                            if (showRun) {
                                 "$completionPercent percent of the run complete"
                             } else {
                                 "${(progress * 100).roundToInt()} percent of today done"
@@ -912,14 +952,14 @@ internal fun longDateLabel(date: String): String =
                     },
             ) {
                 Text(
-                    if (isEnded) "$completionPercent%" else "${today.done}/${today.due}",
+                    if (showRun) "$completionPercent%" else "${today.done}/${today.due}",
                     style = MaterialTheme.typography.titleMedium.copy(lineHeight = 18.sp),
                 )
-                Text(if (isEnded) "run" else "done", style = MaterialTheme.typography.labelSmall, color = muted)
+                Text(if (showRun) "run" else "done", style = MaterialTheme.typography.labelSmall, color = muted)
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(eyebrow, style = MaterialTheme.typography.labelMedium, color = palette.accent)
-                val showProgress = !isUpcoming && !(isEnded && runProgress.progressDays == 0)
+                val showProgress = !(hasLimits && today.due == 0) && !isUpcoming && !(isEnded && runProgress.progressDays == 0)
                 if (showProgress) Text(progressLine(runProgress), style = MaterialTheme.typography.titleLarge)
                 if (headline != null) {
                     Text(headline, style = if (showProgress) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium)
@@ -1733,9 +1773,14 @@ private fun StandaloneSection(
             .executeAsList()
             .associate { it.habit_uid to it.state }
     val doneCount = habits.count { states[it.uid()] == "done" }
-    GroupSection("Standalone · always due", "$doneCount of ${habits.size} done") {
+    GroupSection("Standalone · always due", "$doneCount of ${habits.count { !it.negative }} done") {
         habits.forEachIndexed { index, habit ->
             if (index > 0) RowDivider()
+            if (habit.negative) {
+                val monday = addIsoDays(today, -((isoDayOfWeek(today) + 6) % 7))
+                LimitRow(database, habit, monday, today, today, today, true, onLocalChange, onUndoable)
+                return@forEachIndexed
+            }
             val state = states[habit.uid()]
             val visual = checkVisualOf(state, false)
             HabitRowFace(
@@ -1759,6 +1804,62 @@ private fun StandaloneSection(
                         .clickable(onClickLabel = "Open details") { onOpenHabit(habit) }
                         .semantics { contentDescription = "${habit.name}, open details" },
             )
+        }
+    }
+}
+
+@Composable
+private fun LimitRow(
+    database: HabitDatabase,
+    habit: Habit,
+    start: String,
+    end: String,
+    date: String,
+    today: String,
+    enabled: Boolean,
+    onLocalChange: () -> Unit,
+    onUndoable: (String, () -> Unit) -> Unit,
+) {
+    val uid = habit.uid()
+    val periods = database.limitPeriods(habit, start, end, today)
+    val period = periods.firstOrNull { date in it.start..it.end }
+    val daily = database.checkInSnapshot(uid, date)?.slip_count ?: 0L
+
+    fun change(delta: Int) {
+        val before = database.checkInSnapshot(uid, date)
+        database.adjustSlips(uid, date, delta)
+        onLocalChange()
+        val message = if (delta > 0) "Slip logged" else "Slip removed"
+        onUndoable("$message · ${habit.name}") { database.restoreCheckIn(uid, date, before) }
+    }
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(habit.name, style = MaterialTheme.typography.titleMedium)
+        Text(habit.recurrence + if (hidePointsPref) "" else " · −${habit.points} per slip", color = muted)
+        if (period != null) {
+            val dayCount = if (habit.dailyLimit) "" else " · $daily on this day"
+            Text(
+                "${period.count} of ${habit.limit} · ${period.status}$dayCount",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            val closed = periods.filter { it.closed }
+            if (closed.isNotEmpty()) {
+                val unit = if (habit.dailyLimit) "days" else "weeks"
+                Text("Within limit · ${closed.count { it.met }}/${closed.size} $unit", color = muted)
+            }
+        }
+        if (enabled) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { change(1) },
+                    modifier = Modifier.semantics { contentDescription = "Log slip for ${habit.name}" },
+                ) { Text("Log slip") }
+                if (daily > 0) {
+                    TextButton(
+                        onClick = { change(-1) },
+                        modifier = Modifier.semantics { contentDescription = "Remove one slip for ${habit.name}" },
+                    ) { Text("Remove one") }
+                }
+            }
         }
     }
 }

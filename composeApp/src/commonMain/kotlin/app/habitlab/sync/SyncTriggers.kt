@@ -7,19 +7,7 @@ private data class SyncedTable(
     val columns: List<String>,
 )
 
-private val syncedTables =
-    listOf(
-        SyncedTable(
-            "habit",
-            listOf("uid", "title", "group_name", "iteration", "impact_points", "recurrence_type", "recurrence_value", "archived"),
-        ),
-        SyncedTable("run", listOf("uid", "name", "start_date", "duration_days", "status", "copied_from_uid")),
-        SyncedTable("run_habit", listOf("uid", "run_uid", "habit_uid")),
-        SyncedTable("check_in", listOf("uid", "habit_uid", "day", "state", "comment")),
-        SyncedTable("goal", listOf("uid", "description", "start_date", "target_date", "progress")),
-        SyncedTable("tracker", listOf("uid", "name", "unit", "cadence")),
-        SyncedTable("tracker_entry", listOf("uid", "tracker_uid", "recorded_at", "value", "note")),
-    )
+private val syncedTables = tableCols.map { (name, fields) -> SyncedTable(name, fields.map { it.name }) }
 
 private const val GUARD = "(SELECT value FROM sync_meta WHERE key = 'applying') = '0'"
 private const val BUMP_SEQ = "UPDATE sync_meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'seq';"

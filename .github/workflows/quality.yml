@@ -30,6 +30,8 @@ jobs:
         uses: gradle/actions/wrapper-validation@v6
       - name: Kotlin formatting check
         run: bash ./gradlew :composeApp:ktlintCheck
+      - name: Verify database upgrades
+        run: bash ./gradlew :composeApp:verifySqlDelightMigration
       - name: Static analysis
         if: success() || failure()
         run: bash ./gradlew :composeApp:detekt
@@ -77,6 +79,8 @@ jobs:
         run: node ui-qa/public-site-check.mjs
       - name: Offline ADHD checks
         run: node ui-qa/offline-adhd-check.mjs
+      - name: Offline negative habit checks
+        run: node ui-qa/limits-check.mjs
 
   ios-tests:
     name: iOS simulator tests

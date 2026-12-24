@@ -6,6 +6,7 @@ plugins {
 }
 kotlin {
     jvmToolchain(25)
+    sourceSets.main { kotlin.srcDir("src/shared/kotlin") }
     compilerOptions {
         // Keep deployment compatible with the Java 21 runtime on the hosted server.
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)

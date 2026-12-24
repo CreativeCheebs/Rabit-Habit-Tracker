@@ -1,5 +1,20 @@
 # Habit Lab — progress log
 
+## Released Rabit 1.6.0 (2026-12-25)
+
+- The owner approved publication. Verified three SQLite snapshots and the previous production image in ~/HabitLab-prod-backup-20261225-limits160. Used the established deployment helper over SSH because the transfer service was offline. Promoted the tested image habitlab-sync:limits-160-20261222 to production on 8789 with the existing data mount.
+- Production health passed. The served JavaScript and CSS matched local files. Limits, rollover and report browser checks passed against production with disposable browser data and all API requests blocked.
+- Published Rabit-1.6.0-release.apk (code 18) to F-Droid without overwrite. Verified v2/v3 signatures, the signing certificate against 1.5.2, and the published index and file SHA-256 against the signed build. No physical device test ran.
+
+## Negative habits 1.6.0 on TEST (2026-12-22)
+
+- Daily and run-week limits count every slip, including repeated slips on one day. At or below the limit earns 100% after the period closes. Good and bad points stay separate. Today supports undo and correction. Quick Log and positive-only widgets omit limits. Existing habits keep their type. Simultaneous offline edits to one day use the existing last-writer rule.
+- Added schema version 2, a forward migration, snapshots and a shared table registry for sync, triggers and the server. Verified restoration of old data on JVM. Android accepts version 1 backups for upgrade on open. Three independent reviews covered correctness, accessibility and tests. Fixed sync stamps for corrections, type changes affecting history, mobile totals, misleading headlines, backup acceptance and accessibility.
+- Passed `.\gradlew.bat :composeApp:jvmTest :composeApp:ktlintCheck :composeApp:verifySqlDelightMigration :composeApp:assembleRelease --offline --no-daemon --continue` (139 tests), standalone `.\gradlew.bat test buildFatJar --offline` (45 tests), and `node --test ui-qa/yaml-test.mjs ui-qa/streak-test.mjs ui-qa/about-sync-test.mjs` (23 tests). On Windows the isolated SQLDelight worker tried to extract SQLite under Windows. Temporarily placed its matching 3.49.1.0 driver DLL in the Gradle workers folder for generation and verification, then removed it. Run generation and verification separately.
+- Signed Rabit-1.6.0-release.apk code 18 with the existing key. Android v2/v3 verified, SHA-256 137e31bc026026bdcfe2c0ebd92b624a82f9282861c71639f98abfd0fedcb3b8. The repository still lists 1.5.2 code 17. No physical phone, Maestro or iOS simulator test ran.
+- Backed up TEST to ~/HabitLab-sync-data-backup-20261222-limits160.tar.gz and verified gzip integrity. The established Docker helper rebuilt and restarted habitlab-sync:limits-160-20261222 on 8788 with existing data. Health, disposable registration and authenticated read passed. Served JS and CSS match the working tree. Offline ADHD regression passed. Ran `node ui-qa/limits-check.mjs`, `node ui-qa/run-report-check.mjs` and `node ui-qa/local-sync-check.mjs` against TEST. Verified rollover, two slips after correction in a fresh session, reports and separate points. Inspected mobile light and desktop dark browser screenshots.
+- This test deployment preceded the December 25 release.
+
 ## YAML guide release 1.5.2 (2026-12-21)
 
 - Updated the Android and web AI run prompt to recommend 1–10 impact points without suggesting a habit count. The prompt also reflects weekly habits resting after their target is met. Existing nonnegative point values and runs remain supported.

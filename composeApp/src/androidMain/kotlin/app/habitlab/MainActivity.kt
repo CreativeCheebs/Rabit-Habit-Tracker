@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
             }
             imported.rawQuery("PRAGMA user_version", null).use { cursor ->
                 require(
-                    cursor.moveToFirst() && cursor.getLong(0) == HabitDatabase.Schema.version,
+                    cursor.moveToFirst() && cursor.getLong(0) in 1L..HabitDatabase.Schema.version,
                 ) { "This backup is from an incompatible app version" }
             }
             imported
